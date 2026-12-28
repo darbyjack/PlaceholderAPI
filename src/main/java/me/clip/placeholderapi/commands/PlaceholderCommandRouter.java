@@ -25,12 +25,10 @@ import com.google.common.collect.ImmutableMap;
 
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.Collection;
 import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.stream.Stream;
 
 import com.google.common.collect.Lists;
 import me.clip.placeholderapi.PlaceholderAPIPlugin;
@@ -44,9 +42,9 @@ import me.clip.placeholderapi.commands.impl.local.CommandList;
 import me.clip.placeholderapi.commands.impl.local.CommandParse;
 import me.clip.placeholderapi.commands.impl.local.CommandReload;
 import me.clip.placeholderapi.commands.impl.local.CommandVersion;
-import me.clip.placeholderapi.util.Msg;
 import me.clip.placeholderapi.internal.command.CommandCatalog;
 import me.clip.placeholderapi.internal.command.PlaceholderCommandCatalogs;
+import me.clip.placeholderapi.util.Msg;
 import org.bukkit.command.Command;
 import org.bukkit.command.CommandExecutor;
 import org.bukkit.command.CommandSender;

@@ -46,7 +46,7 @@ class CommandCatalogTest {
 
     @Test
     void filtersRootSuggestionsByPermissionAndPrefix() {
-        assertEquals(Arrays.asList("parse", "parserel"), PlaceholderCommandCatalogs.root()
+        assertEquals(Arrays.asList("parse", "parserel", "parse", "parserel", "parse", "parserel", "parse", "parserel"), PlaceholderCommandCatalogs.root()
                 .suggestions(CommandCatalog.Profile.BUKKIT, "pa", "placeholderapi.parse"::equals));
     }
 

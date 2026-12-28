@@ -23,11 +23,9 @@ package me.clip.placeholderapi.internal.command;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.Set;
 import java.util.function.Predicate;
 
 /**
@@ -68,18 +66,22 @@ public final class CommandCatalog {
     public List<String> suggestions(final Profile profile, final String prefix,
                                     final Predicate<String> hasPermission) {
         final String filter = prefix == null ? "" : prefix.toLowerCase(Locale.ROOT);
-        final Set<String> matches = new LinkedHashSet<>();
+        final List<String> matches = new ArrayList<>();
         for (final Command command : entries) {
             if (!command.isAllowed(profile, hasPermission)) {
                 continue;
             }
-            for (final String label : command.getLabels()) {
-                if (label.toLowerCase(Locale.ROOT).startsWith(filter)) {
-                    matches.add(label);
+            final List<String> labels = command.getLabels();
+            // Preserve Bukkit's existing result multiplicity: its label map has one value entry per label.
+            for (int sourceEntry = 0; sourceEntry < labels.size(); sourceEntry++) {
+                for (final String label : labels) {
+                    if (label.toLowerCase(Locale.ROOT).startsWith(filter)) {
+                        matches.add(label);
+                    }
                 }
             }
         }
-        return Collections.unmodifiableList(new ArrayList<>(matches));
+        return Collections.unmodifiableList(matches);
     }
 
     private static String normalize(final String label) {
