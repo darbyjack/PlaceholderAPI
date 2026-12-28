@@ -212,20 +212,11 @@ public final class PapiCommandBehavior {
     public static final class Help {
         private final String pluginVersion;
         private final boolean cloud;
-        private final List<HelpEntry> entries;
-        private Help(final String pluginVersion, final boolean cloud, final List<HelpEntry> entries) {
-            this.pluginVersion = pluginVersion; this.cloud = cloud; this.entries = immutable(entries);
+        private Help(final String pluginVersion, final boolean cloud) {
+            this.pluginVersion = pluginVersion; this.cloud = cloud;
         }
         public String getPluginVersion() { return pluginVersion; }
         public boolean isCloudHelp() { return cloud; }
-        public List<HelpEntry> getEntries() { return entries; }
-    }
-
-    public static final class HelpEntry {
-        private final String syntax, description;
-        private HelpEntry(final String syntax, final String description) { this.syntax = syntax; this.description = description; }
-        public String getSyntax() { return syntax; }
-        public String getDescription() { return description; }
     }
 
     public static final class ParseResult {
@@ -631,21 +622,10 @@ public final class PapiCommandBehavior {
     }
 
     private static Help rootHelp(final PluginInfo info) {
-        return new Help(info.pluginVersion, false, Arrays.asList(
-                new HelpEntry("help", "Show command help"), new HelpEntry("info <expansion>", "Show expansion details"),
-                new HelpEntry("list", "List active expansions"), new HelpEntry("dump", "Create a diagnostic dump"),
-                new HelpEntry("parse <target> <message>", "Parse placeholders"), new HelpEntry("register <file>", "Register an expansion"),
-                new HelpEntry("unregister <expansion>", "Unregister an expansion"), new HelpEntry("reload", "Reload configuration"),
-                new HelpEntry("version", "Show plugin version"), new HelpEntry("ecloud", "Manage cloud expansions")));
+        return new Help(info.pluginVersion, false);
     }
     private static Help cloudHelp() {
-        return new Help(null, true, Arrays.asList(new HelpEntry("status", "Show eCloud status"),
-                new HelpEntry("list <all|author|installed> [page]", "List cloud expansions"),
-                new HelpEntry("info <expansion> [version]", "Show cloud expansion details"),
-                new HelpEntry("placeholders <expansion>", "List cloud placeholders"),
-                new HelpEntry("download <expansion> [version]", "Download an expansion"),
-                new HelpEntry("update <expansion|all>", "Update installed expansions"),
-                new HelpEntry("refresh", "Refresh cloud metadata"), new HelpEntry("clear", "Clear cloud cache")));
+        return new Help(null, true);
     }
     private static String makeDump(final PluginInfo plugin, final List<Expansion> expansions, final List<String> files) {
         final StringBuilder out = new StringBuilder("PlaceholderAPI: ").append(plugin.pluginVersion).append('\n')

@@ -97,6 +97,102 @@ class PlaceholderCommandRouterTest {
     }
 
     @Test
+    void rendersImmediateEcloudOutcomesExactlyOnce() {
+        final List<String> messages = new ArrayList<>();
+        final PlaceholderCommandRouter router = new PlaceholderCommandRouter(null, new FakeOperations());
+        final Command command = new TestCommand();
+        final CommandSender allowed = sender(Collections.singleton("placeholderapi.ecloud"), messages);
+
+        router.onCommand(allowed, command, "papi", new String[]{"ecloud"});
+        assertEquals(1, messages.size());
+        assertTrue(messages.get(0).contains("eCloud Help Menu"));
+
+        messages.clear();
+        router.onCommand(allowed, command, "papi", new String[]{"ecloud", "status"});
+        assertEquals(1, messages.size());
+
+        messages.clear();
+        router.onCommand(allowed, command, "papi", new String[]{"ecloud", "list", "all"});
+        assertEquals(1, messages.size());
+
+        messages.clear();
+        router.onCommand(allowed, command, "papi", new String[]{"ecloud", "info", "Demo_Cloud"});
+        assertEquals(1, messages.size());
+
+        messages.clear();
+        router.onCommand(allowed, command, "papi", new String[]{"ecloud", "info"});
+        assertEquals(1, messages.size());
+        assertTrue(messages.get(0).contains("specify the name"));
+
+        messages.clear();
+        router.onCommand(allowed, command, "papi", new String[]{"ecloud", "mystery"});
+        assertEquals(1, messages.size());
+        assertEquals("§cUnknown command §7ecloud mystery", messages.get(0));
+    }
+
+    @Test
+    void rendersSynchronousAndDeferredDownloadCallbacksExactlyOnce() {
+        final List<String> messages = new ArrayList<>();
+        final FakeOperations operations = new FakeOperations();
+        final PlaceholderCommandRouter router = new PlaceholderCommandRouter(null, operations);
+        final CommandSender allowed = sender(Collections.singleton("placeholderapi.ecloud"), messages);
+
+        router.onCommand(allowed, new TestCommand(), "papi", new String[]{"ecloud", "download", "Demo_Cloud"});
+        assertEquals(1, messages.size());
+        assertTrue(messages.get(0).contains("Successfully downloaded expansion"));
+
+        messages.clear();
+        operations.deferDownload = true;
+        router.onCommand(allowed, new TestCommand(), "papi", new String[]{"ecloud", "download", "Demo_Cloud"});
+        assertTrue(messages.isEmpty());
+        operations.completeDownload(new PapiCommandBehavior.TransferResult("demo.jar"), null);
+        assertEquals(1, messages.size());
+        assertTrue(messages.get(0).contains("Successfully downloaded expansion"));
+
+        messages.clear();
+        router.onCommand(allowed, new TestCommand(), "papi", new String[]{"ecloud", "download", "Demo_Cloud"});
+        operations.completeDownload(null, new IllegalStateException("offline"));
+        assertEquals(1, messages.size());
+        assertTrue(messages.get(0).contains("Failed to download expansion"));
+    }
+
+    @Test
+    void batchesSynchronousAndDeferredUpdateCallbacksOnceAndRendersImmediateErrors() {
+        final List<String> messages = new ArrayList<>();
+        final FakeOperations operations = new FakeOperations();
+        final PlaceholderCommandRouter router = new PlaceholderCommandRouter(null, operations);
+        final Command command = new TestCommand();
+        final CommandSender allowed = sender(Collections.singleton("placeholderapi.ecloud"), messages);
+
+        router.onCommand(allowed, command, "papi", new String[]{"ecloud", "update", "all"});
+        assertEquals(3, messages.size());
+        assertTrue(messages.get(0).startsWith("§aUpdating expansions:"));
+        assertTrue(messages.get(1).contains("Successfully downloaded updates"));
+
+        messages.clear();
+        operations.deferUpdate = true;
+        router.onCommand(allowed, command, "papi", new String[]{"ecloud", "update", "all"});
+        assertEquals(1, messages.size());
+        operations.completeUpdate(new PapiCommandBehavior.TransferResult("demo.jar"), null);
+        assertEquals(3, messages.size());
+        assertTrue(messages.get(1).contains("Successfully downloaded updates"));
+
+        messages.clear();
+        operations.deferUpdate = false;
+        router.onCommand(allowed, command, "papi", new String[]{"ecloud", "update"});
+        assertEquals(1, messages.size());
+        assertTrue(messages.get(0).contains("define 'all'"));
+
+        messages.clear();
+        operations.deferUpdate = true;
+        router.onCommand(allowed, command, "papi", new String[]{"ecloud", "update", "all"});
+        assertEquals(1, messages.size());
+        operations.completeUpdate(null, new IllegalStateException("offline"));
+        assertEquals(2, messages.size());
+        assertTrue(messages.get(1).contains("Failed to update expansions"));
+    }
+
+    @Test
     void routesParseAndEcloudCompletionThroughSharedBehavior() {
         final PlaceholderCommandRouter router = new PlaceholderCommandRouter(null, new FakeOperations());
         final Command command = new TestCommand();
@@ -170,6 +266,10 @@ class PlaceholderCommandRouterTest {
         private int parsedSends;
         private int cloudClears;
         private int cloudUpdates;
+        private boolean deferDownload;
+        private boolean deferUpdate;
+        private PapiCommandBehavior.Callback<PapiCommandBehavior.TransferResult> pendingDownload;
+        private PapiCommandBehavior.Callback<PapiCommandBehavior.TransferResult> pendingUpdate;
         @Override public PapiCommandBehavior.PluginInfo pluginInfo() { return new PapiCommandBehavior.PluginInfo("test", "Bukkit", "server", "8"); }
         @Override public List<PapiCommandBehavior.Expansion> localExpansions() { localExpansionReads++; return Collections.singletonList(new PapiCommandBehavior.Expansion("demo", "Demo", "Author", "1", null, true, Arrays.asList("%demo_one%", "%demo_two%"))); }
         @Override public List<String> expansionFiles() { return Collections.emptyList(); }
@@ -192,8 +292,23 @@ class PlaceholderCommandRouterTest {
         }
         @Override public void broadcast(final String text) { }
         @Override public void dispatch(final String command) { }
-        @Override public void download(final PapiCommandBehavior.CloudExpansion expansion, final PapiCommandBehavior.CloudVersion version, final PapiCommandBehavior.Callback<PapiCommandBehavior.TransferResult> callback) { callback.complete(new PapiCommandBehavior.TransferResult("demo.jar"), null); }
-        @Override public void update(final PapiCommandBehavior.CloudExpansion expansion, final PapiCommandBehavior.CloudVersion version, final PapiCommandBehavior.Callback<PapiCommandBehavior.TransferResult> callback) { cloudUpdates++; callback.complete(new PapiCommandBehavior.TransferResult("demo.jar"), null); }
+        @Override public void download(final PapiCommandBehavior.CloudExpansion expansion, final PapiCommandBehavior.CloudVersion version, final PapiCommandBehavior.Callback<PapiCommandBehavior.TransferResult> callback) {
+            if (deferDownload) pendingDownload = callback;
+            else callback.complete(new PapiCommandBehavior.TransferResult("demo.jar"), null);
+        }
+        @Override public void update(final PapiCommandBehavior.CloudExpansion expansion, final PapiCommandBehavior.CloudVersion version, final PapiCommandBehavior.Callback<PapiCommandBehavior.TransferResult> callback) {
+            cloudUpdates++;
+            if (deferUpdate) pendingUpdate = callback;
+            else callback.complete(new PapiCommandBehavior.TransferResult("demo.jar"), null);
+        }
+        private void completeDownload(final PapiCommandBehavior.TransferResult result, final Throwable failure) {
+            pendingDownload.complete(result, failure);
+            pendingDownload = null;
+        }
+        private void completeUpdate(final PapiCommandBehavior.TransferResult result, final Throwable failure) {
+            pendingUpdate.complete(result, failure);
+            pendingUpdate = null;
+        }
     }
 
     private static final class TestCommand extends Command {

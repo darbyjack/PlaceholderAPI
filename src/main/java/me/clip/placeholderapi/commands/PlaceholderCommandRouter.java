@@ -92,8 +92,11 @@ public final class PlaceholderCommandRouter implements CommandExecutor, TabCompl
         final String root = args.length == 0 ? "version" : args[0].toLowerCase(Locale.ROOT);
         final List<String> arguments = args.length == 0 ? Collections.<String>emptyList()
                 : Arrays.asList(Arrays.copyOfRange(args, 1, args.length));
-        final PapiCommandBehavior.Outcome outcome = "ecloud".equals(root)
-                ? executeCloud(arguments, sender) : execute(root, root, arguments, sender);
+        if ("ecloud".equals(root)) {
+            executeCloud(arguments, sender);
+            return true;
+        }
+        final PapiCommandBehavior.Outcome outcome = execute(root, root, arguments, sender);
         render(sender, root, arguments, outcome);
         return true;
     }
@@ -167,6 +170,8 @@ public final class PlaceholderCommandRouter implements CommandExecutor, TabCompl
                     .collect(java.util.stream.Collectors.joining("&7, &6", "&8[&6", "&8]&r")));
             if (complete) renderUpdateResults(sender, completedUpdates);
         } else if (!update) {
+            render(sender, "ecloud " + child, arguments, result);
+        } else if (result.getCode() != PapiCommandBehavior.Code.PENDING) {
             render(sender, "ecloud " + child, arguments, result);
         }
         return result;

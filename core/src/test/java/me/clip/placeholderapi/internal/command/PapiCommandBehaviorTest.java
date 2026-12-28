@@ -44,6 +44,24 @@ class PapiCommandBehaviorTest {
     }
 
     @Test
+    void cmdparseKeepsNullTargetAndParserelAcceptsMeLikeTheLegacyHandlers() {
+        final PapiCommandBehavior.Outcome command = PapiCommandBehavior.execute("cmdparse", "cmdparse",
+                Arrays.asList("--null", "say hello"), capabilities(true, true, true, true), ops, null, null);
+        assertEquals(PapiCommandBehavior.Code.OK, command.getCode());
+        assertEquals("parsed:say hello", ops.dispatched);
+        assertTrue(ops.lastParsedTarget == null);
+
+        final PapiCommandBehavior.Outcome relational = PapiCommandBehavior.execute("parse", "parserel",
+                Arrays.asList("me", "me", "hello"), capabilities(true, true, true, true), ops, null, null);
+        assertEquals(PapiCommandBehavior.Code.OK, relational.getCode());
+        assertEquals("Self", ops.relationalFirst.getName());
+        assertEquals("Self", ops.relationalSecond.getName());
+
+        assertEquals(PapiCommandBehavior.Code.PLAYER_REQUIRED, PapiCommandBehavior.execute("parse", "parserel",
+                Arrays.asList("me", "Sam", "hello"), capabilities(false, true, true, true), ops, null, null).getCode());
+    }
+
+    @Test
     void cloudInfoStatusAndListAreDerivedFromTypedSnapshot() {
         final PapiCommandBehavior.CloudStatus status = data(
                 PapiCommandBehavior.execute("ecloud", "status", Collections.<String>emptyList(),
@@ -172,6 +190,10 @@ class PapiCommandBehaviorTest {
 
     private static final class FakeOperations implements PapiCommandBehavior.Operations {
         private boolean reloadAllowed = true;
+        private PapiCommandBehavior.PlayerRef lastParsedTarget;
+        private PapiCommandBehavior.PlayerRef relationalFirst;
+        private PapiCommandBehavior.PlayerRef relationalSecond;
+        private String dispatched;
         private final List<PapiCommandBehavior.Expansion> local = Arrays.asList(
                 new PapiCommandBehavior.Expansion("beta", "Beta", "B", "1", null, true, Collections.singletonList("%beta_bar%")),
                 new PapiCommandBehavior.Expansion("alpha", "Alpha", "A", "1", null, true, Collections.singletonList("bar")));
@@ -185,9 +207,16 @@ class PapiCommandBehaviorTest {
         @Override public PapiCommandBehavior.PlayerRef resolvePlayer(final String name) { return new FakePlayer(name); }
         @Override public List<String> onlinePlayerNames() { return Arrays.asList("Alex", "Sam"); }
         @Override public String parsePlaceholders(final PapiCommandBehavior.PlayerRef player, final String message,
-                                                  final PapiCommandBehavior.ExecutionPolicy policy) { return "parsed:" + message; }
+                                                  final PapiCommandBehavior.ExecutionPolicy policy) {
+            lastParsedTarget = player;
+            return "parsed:" + message;
+        }
         @Override public String parseRelational(final PapiCommandBehavior.PlayerRef first, final PapiCommandBehavior.PlayerRef second,
-                                                final String message, final PapiCommandBehavior.ExecutionPolicy policy) { return "rel:" + message; }
+                                                final String message, final PapiCommandBehavior.ExecutionPolicy policy) {
+            relationalFirst = first;
+            relationalSecond = second;
+            return "rel:" + message;
+        }
         @Override public void sendParsed(final PapiCommandBehavior.ParseMode mode, final String text) { }
         @Override public void postDump(final String dump, final PapiCommandBehavior.Callback<String> callback) { callback.complete("paste-key", null); }
         @Override public void registerFile(final String file, final PapiCommandBehavior.ExecutionPolicy policy,
@@ -198,7 +227,7 @@ class PapiCommandBehaviorTest {
         @Override public void refreshCloud() { }
         @Override public PapiCommandBehavior.CloudSnapshot cloudSnapshot() { return cloud; }
         @Override public void broadcast(final String text) { }
-        @Override public void dispatch(final String command) { }
+        @Override public void dispatch(final String command) { dispatched = command; }
     }
 
     private static PapiCommandBehavior.CloudSnapshot cloud() {
