@@ -110,7 +110,7 @@ tasks.named<ProcessResources>(curseforge.processResourcesTaskName) {
     }
 }
 
-val hytaleJar by tasks.registering(ShadowJar::class) {
+tasks.named<ShadowJar>("shadowJar") {
     dependsOn(tasks.named("classes"), ":core:classes")
     archiveBaseName.set("PlaceholderAPI")
     archiveVersion.set(project.version.toString())
@@ -143,15 +143,8 @@ publishing {
             from(components["java"])
         }
     }
-
-    repositories {
-        maven {
-            name = "localEvidence"
-            url = uri(layout.buildDirectory.dir("local-maven-repository"))
-        }
-    }
 }
 
 tasks.assemble {
-    dependsOn(hytaleJar, curseforgeJar)
+    dependsOn(curseforgeJar)
 }
