@@ -1,12 +1,15 @@
 import com.github.jengelman.gradle.plugins.shadow.tasks.ShadowJar
+import org.gradle.api.tasks.SourceSetContainer
 
 plugins {
     `java-library`
+    `maven-publish`
     id("com.gradleup.shadow") version "9.3.1"
 }
 
 group = "at.helpch"
-version = "1.0.9-DEV"
+version = "1.0.9-DEV-${System.getProperty("BUILD_NUMBER", "local")}"
+description = "An awesome placeholder provider!"
 
 repositories {
     mavenCentral()
@@ -16,6 +19,9 @@ repositories {
 java {
     sourceCompatibility = JavaVersion.VERSION_21
     targetCompatibility = JavaVersion.VERSION_21
+    withJavadocJar()
+    withSourcesJar()
+    disableAutoTargetJvm()
 }
 
 tasks.withType<JavaCompile>().configureEach {
@@ -25,32 +31,29 @@ tasks.withType<JavaCompile>().configureEach {
 
 val hytaleServerApi = "com.hypixel.hytale:Server:0.8.3"
 val annotations = "org.jetbrains:annotations:23.0.0"
-val hytaleServerVersion = ">=0.8.3"
-val fullVersion = "1.0.9-DEV-${System.getProperty("BUILD_NUMBER", "local")}"
+val hytaleServerVersion = "=0.8.3"
 val curseForgeVersion = "1.0.8-CurseForge"
+val coreMain = project(":core").extensions.getByType<SourceSetContainer>().getByName("main")
+val coreOutput = coreMain.output
 
-val full by sourceSets.creating {
-    java.srcDirs("src/main/java", "src/full/java")
-    resources.srcDir("src/main/resources")
+sourceSets.main {
+    java.setSrcDirs(listOf("src/main/java", "src/full/java"))
+    compileClasspath += coreOutput
+    runtimeClasspath += coreOutput
 }
 
 val curseforge by sourceSets.creating {
-    java.srcDirs("src/main/java", "src/curseforge/java")
+    java.setSrcDirs(listOf("src/main/java", "src/curseforge/java"))
     resources.srcDir("src/main/resources")
-}
-
-sourceSets.main {
-    java.setSrcDirs(emptyList<String>())
-    resources.setSrcDirs(emptyList<String>())
+    compileClasspath += coreOutput
+    runtimeClasspath += coreOutput
 }
 
 dependencies {
-    add(full.implementationConfigurationName, project(":core"))
-    add(full.implementationConfigurationName, "org.yaml:snakeyaml:2.5")
-    add(full.compileOnlyConfigurationName, hytaleServerApi)
-    add(full.compileOnlyConfigurationName, annotations)
+    implementation("org.yaml:snakeyaml:2.5")
+    compileOnly(hytaleServerApi)
+    compileOnlyApi(annotations)
 
-    add(curseforge.implementationConfigurationName, project(":core"))
     add(curseforge.implementationConfigurationName, "org.yaml:snakeyaml:2.5")
     add(curseforge.compileOnlyConfigurationName, hytaleServerApi)
     add(curseforge.compileOnlyConfigurationName, annotations)
@@ -60,58 +63,95 @@ dependencies {
 }
 
 sourceSets.test {
-    compileClasspath += full.output + full.compileClasspath
-    runtimeClasspath += full.output + full.runtimeClasspath + full.compileClasspath
+    compileClasspath += sourceSets.main.get().compileClasspath
+    runtimeClasspath += sourceSets.main.get().runtimeClasspath + sourceSets.main.get().compileClasspath
 }
 
-tasks.named<JavaCompile>(sourceSets.test.get().compileJavaTaskName) {
-    dependsOn(full.classesTaskName)
+tasks.named<JavaCompile>("compileJava") {
+    dependsOn(":core:classes")
+}
+
+tasks.named<JavaCompile>(curseforge.compileJavaTaskName) {
+    dependsOn(":core:classes")
+}
+
+tasks.named<Jar>("jar") {
+    from(coreOutput)
+}
+
+tasks.named<Jar>("sourcesJar") {
+    from(coreMain.allSource)
+    duplicatesStrategy = DuplicatesStrategy.EXCLUDE
+}
+
+tasks.named<Javadoc>("javadoc") {
+    classpath += coreOutput
+    isFailOnError = false
 }
 
 tasks.test {
     useJUnitPlatform()
+    systemProperty("java.util.logging.manager", "com.hypixel.hytale.logger.backend.HytaleLogManager")
 }
 
-tasks.named<ProcessResources>(full.processResourcesTaskName) {
+tasks.named<ProcessResources>("processResources") {
+    inputs.property("version", project.version.toString())
+    inputs.property("serverVersion", hytaleServerVersion)
     filesMatching("manifest.json") {
-        expand("version" to fullVersion, "serverVersion" to hytaleServerVersion)
+        expand("version" to project.version, "serverVersion" to hytaleServerVersion)
     }
 }
 
 tasks.named<ProcessResources>(curseforge.processResourcesTaskName) {
+    inputs.property("version", curseForgeVersion)
+    inputs.property("serverVersion", hytaleServerVersion)
     filesMatching("manifest.json") {
         expand("version" to curseForgeVersion, "serverVersion" to hytaleServerVersion)
     }
 }
 
 val hytaleJar by tasks.registering(ShadowJar::class) {
-    dependsOn(full.classesTaskName)
+    dependsOn(tasks.named("classes"), ":core:classes")
     archiveBaseName.set("PlaceholderAPI")
-    archiveVersion.set(fullVersion)
+    archiveVersion.set(project.version.toString())
     archiveClassifier.set("hytale")
-    from(full.output)
-    configurations.set(setOf(project.configurations.getByName(full.runtimeClasspathConfigurationName)))
+    from(sourceSets.main.get().output)
+    from(coreOutput)
+    configurations.set(setOf(project.configurations.getByName("runtimeClasspath")))
     relocate("me.clip.placeholderapi.internal.core", "at.helpch.placeholderapi.internal.core")
     relocate("org.yaml.snakeyaml", "at.helpch.placeholderapi.libs.yaml")
     exclude("META-INF/versions/**")
 }
 
 val curseforgeJar by tasks.registering(ShadowJar::class) {
-    dependsOn(curseforge.classesTaskName)
+    dependsOn(tasks.named(curseforge.classesTaskName), ":core:classes")
     archiveBaseName.set("PlaceholderAPI")
     archiveVersion.set(curseForgeVersion)
     archiveClassifier.set("")
     from(curseforge.output)
+    from(coreOutput)
     configurations.set(setOf(project.configurations.getByName(curseforge.runtimeClasspathConfigurationName)))
     relocate("me.clip.placeholderapi.internal.core", "at.helpch.placeholderapi.internal.core")
     relocate("org.yaml.snakeyaml", "at.helpch.placeholderapi.libs.yaml")
     exclude("META-INF/versions/**")
 }
 
-tasks.assemble {
-    dependsOn(hytaleJar, curseforgeJar)
+publishing {
+    publications {
+        create<MavenPublication>("maven") {
+            artifactId = "placeholderapi-hytale"
+            from(components["java"])
+        }
+    }
+
+    repositories {
+        maven {
+            name = "localEvidence"
+            url = uri(layout.buildDirectory.dir("local-maven-repository"))
+        }
+    }
 }
 
-tasks.withType<Javadoc>().configureEach {
-    isFailOnError = false
+tasks.assemble {
+    dependsOn(hytaleJar, curseforgeJar)
 }

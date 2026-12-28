@@ -57,6 +57,10 @@ public final class PlaceholderCommandRouter extends AbstractCommand {
     @Unmodifiable
     private final Map<String, PlaceholderCommand> commands;
 
+    static boolean hasPermission(final CommandSender sender, final PlaceholderCommand command) {
+        return command.getPermissions().stream().anyMatch(sender::hasPermission);
+    }
+
     @Override
     public String getName() {
         return "papi";
@@ -102,8 +106,7 @@ public final class PlaceholderCommandRouter extends AbstractCommand {
             return CompletableFuture.completedFuture(null);
         }
 
-        final Set<String> permissions = target.getPermissions();
-        if (permissions.stream().noneMatch(sender::hasPermission)) {
+        if (!hasPermission(sender, target)) {
             sender.sendMessage(Message.raw("You do not have permission to do this!").color(Color.RED));
 
             return CompletableFuture.completedFuture(null);
