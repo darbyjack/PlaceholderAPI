@@ -348,11 +348,7 @@ public final class PapiCommandBehavior {
         if ("unregister".equals(command)) {
             final String name = required(args, 0);
             if (name == null) return invalid(command, "unregister <expansion>");
-            final List<Expansion> local = ops.localExpansions();
-            Expansion expansion = null;
-            for (final Expansion candidate : local) {
-                if (equalsIgnoreCase(candidate.getName(), name)) { expansion = candidate; break; }
-            }
+            final Expansion expansion = findLocalByNameOrIdentifier(ops.localExpansions(), name);
             if (expansion == null) return result(Code.TARGET_NOT_FOUND, command, name, null);
             return ops.unregister(expansion.getIdentifier()) ? result(Code.OK, command, null, expansion)
                     : result(Code.TARGET_NOT_FOUND, command, name, null);
@@ -426,7 +422,7 @@ public final class PapiCommandBehavior {
                     : expansion.findVersion(requested);
             if (version == null) return result(Code.VERSION_NOT_FOUND, child, requested == null
                     ? expansion.getLatestVersion() : requested, expansion.getVersions());
-            return result(Code.OK, child, null, new CloudInfo(expansion, version));
+            return result(Code.OK, child, null, new CloudInfo(expansion, version, requested != null));
         }
         if ("placeholders".equals(child)) {
             final String name = required(args, 0);
@@ -483,7 +479,7 @@ public final class PapiCommandBehavior {
                 : expansion.findVersion(requested);
         if (version == null) return result(Code.VERSION_NOT_FOUND, "download", requested, expansion.getVersions());
         transfer.download(expansion, version, transferCallback(callback, "download", expansion, version));
-        return result(Code.PENDING, "download", null, new CloudInfo(expansion, version));
+        return result(Code.PENDING, "download", null, new CloudInfo(expansion, version, requested != null));
     }
 
     private static Outcome update(final List<String> args, final Capabilities cap, final CloudSnapshot snapshot,
@@ -612,9 +608,13 @@ public final class PapiCommandBehavior {
     public static final class CloudInfo {
         private final CloudExpansion expansion;
         private final CloudVersion version;
-        private CloudInfo(final CloudExpansion expansion, final CloudVersion version) { this.expansion = expansion; this.version = version; }
+        private final boolean requestedVersion;
+        private CloudInfo(final CloudExpansion expansion, final CloudVersion version, final boolean requestedVersion) {
+            this.expansion = expansion; this.version = version; this.requestedVersion = requestedVersion;
+        }
         public CloudExpansion getExpansion() { return expansion; }
         public CloudVersion getVersion() { return version; }
+        public boolean isRequestedVersion() { return requestedVersion; }
     }
     public static final class TransferCompletion {
         private final CloudExpansion expansion; private final CloudVersion version; private final TransferResult transfer;
@@ -675,6 +675,12 @@ public final class PapiCommandBehavior {
     }
     private static Expansion findLocal(final List<Expansion> values, final String identifier) {
         for (final Expansion expansion : values) if (expansion.identifier.equalsIgnoreCase(identifier)) return expansion;
+        return null;
+    }
+    private static Expansion findLocalByNameOrIdentifier(final List<Expansion> values, final String name) {
+        for (final Expansion expansion : values) {
+            if (expansion.identifier.equalsIgnoreCase(name) || expansion.name.equalsIgnoreCase(name)) return expansion;
+        }
         return null;
     }
     private static CloudExpansion findCloud(final List<CloudExpansion> values, final String name) {

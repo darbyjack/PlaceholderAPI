@@ -30,11 +30,12 @@ import com.hypixel.hytale.server.core.command.system.CommandContext;
 import com.hypixel.hytale.server.core.command.system.CommandSender;
 import com.hypixel.hytale.server.core.console.ConsoleSender;
 import at.helpch.placeholderapi.commands.impl.local.CommandReload;
-import at.helpch.placeholderapi.commands.impl.cloud.CommandECloud;
 import me.clip.placeholderapi.internal.command.PapiCommandBehavior;
 import me.clip.placeholderapi.internal.command.CommandCatalog;
 import java.lang.reflect.Proxy;
 import java.util.List;
+import java.util.Set;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
@@ -110,14 +111,22 @@ final class PlaceholderCommandRouterTest {
                     default -> null;
                 });
 
-        CommandECloud ecloud = new CommandECloud();
-        ecloud.evaluate(null, player, "ecloud", List.of("status"));
+        PlaceholderCommandRouter router = new PlaceholderCommandRouter(null);
+        router.execute(new CommandContext(router, player, "papi ecloud status")).join();
         assertEquals("You do not have permission to do this!", messageText(sentMessage.get()));
 
-        ecloud.evaluate(null, player, "ecloud", List.of("missing"));
+        router.execute(new CommandContext(router, player, "papi ecloud missing")).join();
+        assertEquals("You do not have permission to do this!", messageText(sentMessage.get()));
+
+        router.execute(new CommandContext(router, sender(Set.of("placeholderapi.ecloud"), sentMessage),
+                "papi ecloud status")).join();
+        assertEquals("You do not have permission to do this!", messageText(sentMessage.get()));
+
+        CommandSender allowed = sender(Set.of("placeholderapi.ecloud.*"), sentMessage);
+        router.execute(new CommandContext(router, allowed, "papi ecloud missing")).join();
         assertEquals("Unknown command ecloud missing", messageText(sentMessage.get()));
 
-        ecloud.evaluate(null, player, "ecloud", List.of());
+        router.execute(new CommandContext(router, allowed, "papi ecloud")).join();
         assertTrue(messageText(sentMessage.get()).contains("eCloud Help Menu"));
         assertEquals(PapiCommandBehavior.ExecutionPolicy.SENDER_EXECUTOR,
                 HytaleCommandBehavior.capabilities(player).parsePolicy());
@@ -138,6 +147,66 @@ final class PlaceholderCommandRouterTest {
         assertEquals(List.of("Sam"), PapiCommandBehavior.complete("parse", "parserel",
                 List.of("Alex", "S"), sharedCompletion, operations));
         assertFalse(HytaleCommandBehavior.capabilities(ConsoleSender.INSTANCE).isCompletionAvailable());
+    }
+
+    @Test
+    void sharedAdapterOwnsRootAndEcloudLookupAndRunsEachOperationOnce() {
+        AtomicReference<Message> sentMessage = new AtomicReference<>();
+        AtomicInteger localReads = new AtomicInteger();
+        AtomicInteger cloudReads = new AtomicInteger();
+        PapiCommandBehavior.Expansion local = new PapiCommandBehavior.Expansion(
+                "alpha", "Alpha", "Author", "1.2", null, true, List.of("alpha_value"));
+        PapiCommandBehavior.CloudExpansion cloud = new PapiCommandBehavior.CloudExpansion(
+                "Alpha", "Author", "1.2", "1 day", true, true, List.of("alpha_value"),
+                List.of(new PapiCommandBehavior.CloudVersion("1.2", "notes", "https://example.test", true)));
+        PapiCommandBehavior.Operations operations = (PapiCommandBehavior.Operations) Proxy.newProxyInstance(
+                PapiCommandBehavior.Operations.class.getClassLoader(),
+                new Class<?>[]{PapiCommandBehavior.Operations.class},
+                (proxy, method, arguments) -> switch (method.getName()) {
+                    case "localExpansions" -> { localReads.incrementAndGet(); yield List.of(local); }
+                    case "cloudSnapshot" -> {
+                        cloudReads.incrementAndGet();
+                        yield new PapiCommandBehavior.CloudSnapshot(List.of(cloud), Set.of("Author"));
+                    }
+                    default -> null;
+                });
+
+        CommandSender infoSender = sender(Set.of("placeholderapi.info"), sentMessage);
+        PlaceholderCommandRouter root = new PlaceholderCommandRouter(null,
+                currentSender -> new HytaleCommandAdapter(null, currentSender, operations, null));
+        CommandSender deniedRootSender = sender(Set.of(), sentMessage);
+        root.execute(new CommandContext(root, deniedRootSender, "papi info alpha")).join();
+        assertEquals("You do not have permission to do this!", messageText(sentMessage.get()));
+        assertEquals(0, localReads.get());
+        root.execute(new CommandContext(root, infoSender, "papi info alpha")).join();
+        assertEquals(1, localReads.get());
+        assertTrue(messageText(sentMessage.get()).contains("Alpha"));
+
+        CommandSender ecloudSender = sender(Set.of("placeholderapi.ecloud.*"), sentMessage);
+        PlaceholderCommandRouter ecloud = new PlaceholderCommandRouter(null,
+                currentSender -> new HytaleCommandAdapter(null, currentSender, operations, null));
+        ecloud.execute(new CommandContext(ecloud, deniedRootSender, "papi ecloud missing")).join();
+        assertEquals("You do not have permission to do this!", messageText(sentMessage.get()));
+        assertEquals(0, cloudReads.get());
+        ecloud.execute(new CommandContext(ecloud, ecloudSender, "papi ecloud status")).join();
+        assertEquals(1, cloudReads.get());
+        assertTrue(messageText(sentMessage.get()).contains("1 expansions available"));
+
+        ecloud.execute(new CommandContext(ecloud, ecloudSender, "papi ecloud list all")).join();
+        assertEquals(2, cloudReads.get());
+        assertTrue(messageText(sentMessage.get()).contains("Alpha"));
+    }
+
+    private static CommandSender sender(final Set<String> permissions, final AtomicReference<Message> sentMessage) {
+        return (CommandSender) Proxy.newProxyInstance(CommandSender.class.getClassLoader(),
+                new Class<?>[]{CommandSender.class}, (proxy, method, arguments) -> switch (method.getName()) {
+                    case "hasPermission" -> permissions.contains(arguments[0]);
+                    case "sendMessage" -> { sentMessage.set((Message) arguments[0]); yield null; }
+                    case "getUsername" -> "test-player";
+                    case "getUuid" -> UUID.randomUUID();
+                    case "toString" -> "test-player";
+                    default -> null;
+                });
     }
 
     private static String messageText(final Message message) {

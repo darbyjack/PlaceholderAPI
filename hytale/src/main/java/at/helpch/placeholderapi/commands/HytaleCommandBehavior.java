@@ -19,6 +19,7 @@ import com.hypixel.hytale.server.core.universe.PlayerRef;
 import me.clip.placeholderapi.internal.command.CommandCatalog;
 import me.clip.placeholderapi.internal.command.PapiCommandBehavior;
 import me.clip.placeholderapi.internal.command.PlaceholderCommandCatalogs;
+import java.util.Comparator;
 
 /** Hytale inputs for the shared, platform-neutral command behavior. */
 public final class HytaleCommandBehavior {
@@ -28,10 +29,25 @@ public final class HytaleCommandBehavior {
         return capabilities(sender, true, true);
     }
 
+    public static PapiCommandBehavior.Capabilities rootFallbackCapabilities(final CommandSender sender) {
+        return new PapiCommandBehavior.Capabilities(CommandCatalog.Profile.HYTALE, false,
+                at.helpch.placeholderapi.commands.impl.cloud.CommandECloudDownload.transfersAvailable(),
+                sender instanceof Player || sender instanceof PlayerRef, true, true, permission -> true, null);
+    }
+
     public static PapiCommandBehavior.Capabilities capabilities(final CommandSender sender,
                                                                  final PlaceholderAPIPlugin plugin) {
-        return capabilities(sender, plugin.configManager().config().cloudEnabled(),
-                !plugin.cloudExpansionManager().getCloudExpansions().isEmpty());
+        final Comparator<PapiCommandBehavior.CloudExpansion> ordering = (left, right) -> {
+            final var nativeLeft = plugin.cloudExpansionManager().findCloudExpansionByName(left.getName()).orElse(null);
+            final var nativeRight = plugin.cloudExpansionManager().findCloudExpansionByName(right.getName()).orElse(null);
+            if (nativeLeft == null || nativeRight == null) return left.getName().compareToIgnoreCase(right.getName());
+            return plugin.configManager().config().cloudSorting().compare(nativeLeft, nativeRight);
+        };
+        return new PapiCommandBehavior.Capabilities(CommandCatalog.Profile.HYTALE, false,
+                at.helpch.placeholderapi.commands.impl.cloud.CommandECloudDownload.transfersAvailable(),
+                sender instanceof Player || sender instanceof PlayerRef,
+                plugin.configManager().config().cloudEnabled(), !plugin.cloudExpansionManager().getCloudExpansions().isEmpty(),
+                sender::hasPermission, ordering);
     }
 
     private static PapiCommandBehavior.Capabilities capabilities(final CommandSender sender,

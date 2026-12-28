@@ -21,41 +21,22 @@
 package at.helpch.placeholderapi.commands;
 
 
-import java.awt.*;
-import java.util.*;
+import java.util.Arrays;
 import java.util.List;
+import java.util.Locale;
 import java.util.concurrent.CompletableFuture;
+import java.util.function.Function;
 
 import at.helpch.placeholderapi.PlaceholderAPIPlugin;
-import at.helpch.placeholderapi.commands.impl.cloud.CommandECloud;
-import at.helpch.placeholderapi.commands.impl.local.*;
-import com.hypixel.hytale.server.core.Message;
 import com.hypixel.hytale.server.core.command.system.*;
 import com.hypixel.hytale.server.core.command.system.CommandSender;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
-import org.jetbrains.annotations.Unmodifiable;
 
 public final class PlaceholderCommandRouter extends AbstractCommand {
 
-    @Unmodifiable
-    private static final List<PlaceholderCommand> COMMANDS = List.of(new CommandHelp(),
-            new CommandInfo(),
-            new CommandList(),
-            new CommandDump(),
-            new CommandECloud(),
-            new CommandParse(),
-            new CommandReload(),
-            new CommandVersion(),
-            new CommandExpansionRegister(),
-            new CommandExpansionUnregister());
-
     @NotNull
-    private final PlaceholderAPIPlugin plugin;
-    @NotNull
-    @Unmodifiable
-    private final Map<String, PlaceholderCommand> commands;
-
+    private final Function<CommandSender, HytaleCommandAdapter> adapters;
     static boolean hasPermission(final CommandSender sender, final PlaceholderCommand command) {
         return HytaleCommandBehavior.allowsRoot(sender, command.getLabel());
     }
@@ -66,20 +47,18 @@ public final class PlaceholderCommandRouter extends AbstractCommand {
     }
 
     public PlaceholderCommandRouter(@NotNull final PlaceholderAPIPlugin plugin) {
+        this(plugin, sender -> new HytaleCommandAdapter(plugin, sender));
+    }
+
+    PlaceholderCommandRouter(final PlaceholderAPIPlugin plugin,
+                             final Function<CommandSender, HytaleCommandAdapter> adapters) {
         super("papi", "papi");
         requireNoPermission();
         addAliases("placeholderapi");
         setAllowsExtraArguments(true);
 
-        this.plugin = plugin;
+        this.adapters = adapters;
 
-        final Map<String, PlaceholderCommand> commands = new HashMap<>();
-
-        for (final PlaceholderCommand command : COMMANDS) {
-            command.getLabels().forEach(label -> commands.put(label, command));
-        }
-
-        this.commands = commands;
     }
 
     @Override
@@ -91,31 +70,12 @@ public final class PlaceholderCommandRouter extends AbstractCommand {
         final CommandSender sender = context.sender();
 
         if (args.length == 0 || args[0].isBlank()) {
-            final PlaceholderCommand fallback = commands.get("version");
-            if (fallback != null) {
-                fallback.evaluate(plugin, sender, "", Collections.emptyList());
-            }
-
+            adapters.apply(sender).executeRootFallbackVersion();
             return CompletableFuture.completedFuture(null);
         }
 
         final String search = args[0].toLowerCase(Locale.ROOT);
-        final PlaceholderCommand target = commands.get(search);
-
-        if (target == null) {
-            sender.sendMessage(Message.raw("Unknown command ").color(Color.RED).insert(Message.raw(search).color(Color.LIGHT_GRAY)));
-
-            return CompletableFuture.completedFuture(null);
-        }
-
-        if (!HytaleCommandBehavior.allowsRoot(sender, search)) {
-            sender.sendMessage(Message.raw("You do not have permission to do this!").color(Color.RED));
-
-            return CompletableFuture.completedFuture(null);
-        }
-
-        target
-                .evaluate(plugin, sender, search, Arrays.asList(Arrays.copyOfRange(args, 1, args.length)));
+        adapters.apply(sender).executeRoot(search, Arrays.asList(Arrays.copyOfRange(args, 1, args.length)));
 
         return CompletableFuture.completedFuture(null);
     }

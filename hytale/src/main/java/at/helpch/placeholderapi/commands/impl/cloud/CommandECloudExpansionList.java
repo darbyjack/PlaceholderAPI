@@ -190,6 +190,30 @@ public final class CommandECloudExpansionList extends PlaceholderCommand {
         return message;
     }
 
+    /** Renders a page already selected and validated by the shared command engine. */
+    public static void renderSharedPage(@NotNull final CommandSender sender,
+                                        @NotNull final me.clip.placeholderapi.internal.command.PapiCommandBehavior.CloudPage page,
+                                        @NotNull final List<CloudExpansion> expansions) {
+        final boolean installed = page.isInstalledOnly();
+        final int pageNumber = page.getPage();
+        final int limit = page.getPageCount();
+        if (page.isFullListing()) {
+            sender.sendMessage(buildExpansionTitle(page.getTarget(), -1).insert(buildExpansionTable(
+                    expansions, 1, installed ? "Version" : "Latest Version",
+                    installed ? EXPANSION_CURRENT_VERSION : EXPANSION_LATEST_VERSION)));
+            return;
+        }
+        final Message title = buildExpansionTitle(page.getTarget(), pageNumber);
+        if (!(sender instanceof Player)) {
+            sender.sendMessage(title.insert(buildExpansionTable(expansions, page.getFirstIndex(),
+                    installed ? "Version" : "Latest Version",
+                    installed ? EXPANSION_CURRENT_VERSION : EXPANSION_LATEST_VERSION)));
+            return;
+        }
+        sender.sendMessage(title);
+        sender.sendMessage(getMessage(expansions, pageNumber, limit, page.getTarget()));
+    }
+
     private static Message buildExpansionTable(@NotNull final List<CloudExpansion> expansions,
                                                final int startIndex,
                                                @NotNull final String versionTitle,

@@ -31,6 +31,7 @@ import com.hypixel.hytale.server.core.HytaleServer;
 import com.hypixel.hytale.server.core.Message;
 import com.hypixel.hytale.server.core.command.system.CommandSender;
 import com.hypixel.hytale.server.core.plugin.PluginBase;
+import me.clip.placeholderapi.internal.command.PapiCommandBehavior;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Unmodifiable;
 
@@ -211,4 +212,13 @@ public final class CommandDump extends PlaceholderCommand {
 
         return builder.toString();
     }
+
+    /** Performs the native Hytale diagnostic upload for the shared dump workflow. */
+    public static void postNativeDump(@NotNull final PlaceholderAPIPlugin plugin,
+                                      @NotNull final PapiCommandBehavior.Callback<String> callback) {
+        final CommandDump command = new CommandDump();
+        command.postDump(command.makeDump(plugin)).whenComplete(callback::complete);
+    }
+
+    public static String pasteUrl() { return URL; }
 }
