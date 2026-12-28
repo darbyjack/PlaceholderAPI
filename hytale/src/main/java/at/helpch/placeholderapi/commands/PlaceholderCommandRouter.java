@@ -92,7 +92,10 @@ public final class PlaceholderCommandRouter extends AbstractCommand {
 
     @Override
     protected @Nullable CompletableFuture<Void> execute(@NotNull final CommandContext context) {
-        final String[] args = context.getInputString().replace("papi", "").replace("placeholderapi", "").trim().split(" ");
+        final String[] input = context.getInputString().trim().split("\\s+");
+        final int commandIndex = input.length > 0
+                && (input[0].equalsIgnoreCase(getName()) || input[0].equalsIgnoreCase("placeholderapi")) ? 1 : 0;
+        final String[] args = Arrays.copyOfRange(input, commandIndex, input.length);
         final CommandSender sender = context.sender();
 
         if (args.length == 0 || args[0].isBlank()) {

@@ -68,4 +68,36 @@ final class PlaceholderCommandRouterTest {
         assertNotNull(sentMessage.get());
         assertEquals("You do not have permission to do this!", sentMessage.get().getRawText());
     }
+
+    @Test
+    void tokenizesOnlyTheRootCommandAndAcceptsBothRootAliases() {
+        AtomicReference<Message> sentMessage = new AtomicReference<>();
+        CommandSender player = (CommandSender) Proxy.newProxyInstance(
+                CommandSender.class.getClassLoader(), new Class<?>[]{CommandSender.class},
+                (proxy, method, arguments) -> {
+                    if (method.getName().equals("sendMessage")) {
+                        sentMessage.set((Message) arguments[0]);
+                        return null;
+                    }
+                    if (method.getName().equals("hasPermission")) {
+                        return false;
+                    }
+                    return null;
+                });
+
+        PlaceholderCommandRouter router = new PlaceholderCommandRouter(null);
+        router.execute(new CommandContext(router, player, "papi   papifoo")).join();
+        assertEquals("Unknown command papifoo", messageText(sentMessage.get()));
+
+        router.execute(new CommandContext(router, player, "placeholderapi missing")).join();
+        assertEquals("Unknown command missing", messageText(sentMessage.get()));
+    }
+
+    private static String messageText(final Message message) {
+        String text = message.getRawText();
+        for (final Message child : message.getChildren()) {
+            text += messageText(child);
+        }
+        return text;
+    }
 }
