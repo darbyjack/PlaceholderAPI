@@ -25,6 +25,8 @@ import com.google.common.collect.ImmutableMap;
 import me.clip.placeholderapi.PlaceholderAPIPlugin;
 import me.clip.placeholderapi.commands.PlaceholderCommand;
 import me.clip.placeholderapi.util.Msg;
+import me.clip.placeholderapi.internal.command.CommandCatalog;
+import me.clip.placeholderapi.internal.command.PlaceholderCommandCatalogs;
 import org.bukkit.command.CommandSender;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Unmodifiable;
@@ -36,6 +38,8 @@ import java.util.Map;
 import java.util.stream.Stream;
 
 public final class CommandECloud extends PlaceholderCommand {
+
+    private static final CommandCatalog COMMAND_CATALOG = PlaceholderCommandCatalogs.ecloud();
 
     @Unmodifiable
     private static final List<PlaceholderCommand> COMMANDS = ImmutableList
@@ -107,8 +111,12 @@ public final class CommandECloud extends PlaceholderCommand {
             return;
         }
 
-        final String permission = target.getPermission();
-        if (permission != null && !permission.isEmpty() && !sender.hasPermission(permission)) {
+        final CommandCatalog.Command definition = COMMAND_CATALOG.find(search);
+        final boolean allowed = definition == null
+                ? target.getPermission() == null || target.getPermission().isEmpty()
+                || sender.hasPermission(target.getPermission())
+                : definition.isAllowed(CommandCatalog.Profile.BUKKIT, sender::hasPermission);
+        if (!allowed) {
             Msg.msg(sender, "&cYou do not have permission to do this!");
             return;
         }
@@ -131,9 +139,8 @@ public final class CommandECloud extends PlaceholderCommand {
                          @NotNull final CommandSender sender, @NotNull final String alias,
                          @NotNull @Unmodifiable final List<String> params, @NotNull final List<String> suggestions) {
         if (params.size() <= 1) {
-            final Stream<String> targets = filterByPermission(sender, commands.values().stream())
-                    .map(PlaceholderCommand::getLabels).flatMap(Collection::stream);
-            suggestByParameter(targets, suggestions, params.isEmpty() ? null : params.get(0));
+            suggestions.addAll(COMMAND_CATALOG.suggestions(CommandCatalog.Profile.BUKKIT,
+                    params.isEmpty() ? null : params.get(0), sender::hasPermission));
 
             return; // send sub commands
         }

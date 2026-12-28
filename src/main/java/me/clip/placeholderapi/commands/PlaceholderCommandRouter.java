@@ -45,6 +45,8 @@ import me.clip.placeholderapi.commands.impl.local.CommandParse;
 import me.clip.placeholderapi.commands.impl.local.CommandReload;
 import me.clip.placeholderapi.commands.impl.local.CommandVersion;
 import me.clip.placeholderapi.util.Msg;
+import me.clip.placeholderapi.internal.command.CommandCatalog;
+import me.clip.placeholderapi.internal.command.PlaceholderCommandCatalogs;
 import org.bukkit.command.Command;
 import org.bukkit.command.CommandExecutor;
 import org.bukkit.command.CommandSender;
@@ -65,6 +67,8 @@ public final class PlaceholderCommandRouter implements CommandExecutor, TabCompl
             new CommandVersion(),
             new CommandExpansionRegister(),
             new CommandExpansionUnregister());
+
+    private static final CommandCatalog COMMAND_CATALOG = PlaceholderCommandCatalogs.root();
 
 
     @NotNull
@@ -107,8 +111,12 @@ public final class PlaceholderCommandRouter implements CommandExecutor, TabCompl
             return true;
         }
 
-        final String permission = target.getPermission();
-        if (permission != null && !permission.isEmpty() && !sender.hasPermission(permission)) {
+        final CommandCatalog.Command definition = COMMAND_CATALOG.find(search);
+        final boolean allowed = definition == null
+                ? target.getPermission() == null || target.getPermission().isEmpty()
+                || sender.hasPermission(target.getPermission())
+                : definition.isAllowed(CommandCatalog.Profile.BUKKIT, sender::hasPermission);
+        if (!allowed) {
             Msg.msg(sender, "&cYou do not have permission to do this!");
             return true;
         }
@@ -128,7 +136,12 @@ public final class PlaceholderCommandRouter implements CommandExecutor, TabCompl
             final PlaceholderCommand target = this.commands.get(args[0].toLowerCase(Locale.ROOT));
 
             if (target != null) {
-                if (target.getPermission() != null && !target.getPermission().isEmpty() && !sender.hasPermission(target.getPermission())) {
+                final CommandCatalog.Command definition = COMMAND_CATALOG.find(args[0]);
+                final boolean allowed = definition == null
+                        ? target.getPermission() == null || target.getPermission().isEmpty()
+                        || sender.hasPermission(target.getPermission())
+                        : definition.isAllowed(CommandCatalog.Profile.BUKKIT, sender::hasPermission);
+                if (!allowed) {
                     return suggestions;
                 }
 
@@ -139,10 +152,8 @@ public final class PlaceholderCommandRouter implements CommandExecutor, TabCompl
             return suggestions;
         }
 
-        final Stream<String> targets = PlaceholderCommand
-                .filterByPermission(sender, commands.values().stream()).map(PlaceholderCommand::getLabels)
-                .flatMap(Collection::stream);
-        PlaceholderCommand.suggestByParameter(targets, suggestions, args.length == 0 ? null : args[0]);
+        suggestions.addAll(COMMAND_CATALOG.suggestions(CommandCatalog.Profile.BUKKIT,
+                args.length == 0 ? null : args[0], sender::hasPermission));
 
         return suggestions;
     }

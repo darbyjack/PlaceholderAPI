@@ -29,6 +29,8 @@ import java.util.concurrent.CompletableFuture;
 import at.helpch.placeholderapi.PlaceholderAPIPlugin;
 import at.helpch.placeholderapi.commands.impl.cloud.CommandECloud;
 import at.helpch.placeholderapi.commands.impl.local.*;
+import me.clip.placeholderapi.internal.command.CommandCatalog;
+import me.clip.placeholderapi.internal.command.PlaceholderCommandCatalogs;
 import com.hypixel.hytale.server.core.Message;
 import com.hypixel.hytale.server.core.command.system.*;
 import com.hypixel.hytale.server.core.command.system.CommandSender;
@@ -50,6 +52,8 @@ public final class PlaceholderCommandRouter extends AbstractCommand {
             new CommandExpansionRegister(),
             new CommandExpansionUnregister());
 
+    private static final CommandCatalog COMMAND_CATALOG = PlaceholderCommandCatalogs.root();
+
 
     @NotNull
     private final PlaceholderAPIPlugin plugin;
@@ -58,7 +62,10 @@ public final class PlaceholderCommandRouter extends AbstractCommand {
     private final Map<String, PlaceholderCommand> commands;
 
     static boolean hasPermission(final CommandSender sender, final PlaceholderCommand command) {
-        return command.getPermissions().stream().anyMatch(sender::hasPermission);
+        final CommandCatalog.Command definition = COMMAND_CATALOG.find(command.getLabel());
+        return definition == null
+                ? command.getPermissions().stream().anyMatch(sender::hasPermission)
+                : definition.isAllowed(CommandCatalog.Profile.HYTALE, sender::hasPermission);
     }
 
     @Override
@@ -106,7 +113,9 @@ public final class PlaceholderCommandRouter extends AbstractCommand {
             return CompletableFuture.completedFuture(null);
         }
 
-        if (!hasPermission(sender, target)) {
+        final CommandCatalog.Command definition = COMMAND_CATALOG.find(search);
+        if (!(definition == null ? hasPermission(sender, target)
+                : definition.isAllowed(CommandCatalog.Profile.HYTALE, sender::hasPermission))) {
             sender.sendMessage(Message.raw("You do not have permission to do this!").color(Color.RED));
 
             return CompletableFuture.completedFuture(null);

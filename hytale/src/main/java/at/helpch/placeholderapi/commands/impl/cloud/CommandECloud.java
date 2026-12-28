@@ -22,6 +22,8 @@ package at.helpch.placeholderapi.commands.impl.cloud;
 
 import at.helpch.placeholderapi.PlaceholderAPIPlugin;
 import at.helpch.placeholderapi.commands.PlaceholderCommand;
+import me.clip.placeholderapi.internal.command.CommandCatalog;
+import me.clip.placeholderapi.internal.command.PlaceholderCommandCatalogs;
 import com.hypixel.hytale.server.core.Message;
 import com.hypixel.hytale.server.core.command.system.CommandSender;
 import org.jetbrains.annotations.NotNull;
@@ -33,6 +35,8 @@ import java.util.List;
 import java.util.stream.Collectors;
 
 public final class CommandECloud extends PlaceholderCommand {
+
+    private static final CommandCatalog COMMAND_CATALOG = PlaceholderCommandCatalogs.ecloud();
 
     @Unmodifiable
     private static final List<PlaceholderCommand> COMMANDS = List
@@ -133,8 +137,11 @@ public final class CommandECloud extends PlaceholderCommand {
             return;
         }
 
-        final Set<String> permissions = target.getPermissions();
-        if (permissions.stream().noneMatch(sender::hasPermission)) {
+        final CommandCatalog.Command definition = COMMAND_CATALOG.find(search);
+        final boolean allowed = definition == null
+                ? target.getPermissions().stream().anyMatch(sender::hasPermission)
+                : definition.isAllowed(CommandCatalog.Profile.HYTALE, sender::hasPermission);
+        if (!allowed) {
             sender.sendMessage(Message.raw("You do not have permission to do this!").color(Color.RED));
 //            Msg.msg(sender, "&cYou do not have permission to do this!");
             return;
