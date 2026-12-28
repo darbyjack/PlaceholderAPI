@@ -15,6 +15,7 @@ import net.kyori.adventure.text.TranslationArgument;
 import net.kyori.adventure.text.event.ClickEvent;
 import net.kyori.adventure.text.event.HoverEvent;
 import net.kyori.adventure.text.format.NamedTextColor;
+import net.kyori.adventure.text.format.Style;
 import org.bukkit.OfflinePlayer;
 import org.junit.jupiter.api.Test;
 
@@ -366,6 +367,51 @@ class PAPIComponentsTest {
         assertEquals("native-%legacy_value%", textContent(output));
         assertEquals(ClickEvent.runCommand("/say legacy"), output.clickEvent());
         assertEquals("{name:'legacy'}", ((HoverEvent.ShowItem) output.hoverEvent().value()).nbt().string());
+    }
+
+    @Test
+    void replacedProviderStyleDoesNotLeakIntoOriginalSiblings() {
+        final NativeExpansion styled = new NativeExpansion() {
+            @Override
+            public Component onComponentRequest(final OfflinePlayer player, final String params) {
+                return Component.text("provided").color(NamedTextColor.RED)
+                        .clickEvent(ClickEvent.runCommand("/provider"));
+            }
+        };
+        final Component fullTemplate = Component.text("%native_value%").color(NamedTextColor.GOLD)
+                .clickEvent(ClickEvent.runCommand("/template"))
+                .append(Component.text(" original sibling"));
+        final Component fullResult = replace(fullTemplate, PERCENT, new ExactReplacer('%', '%'), styled);
+        final Component sibling = findText(fullResult, " original sibling");
+        final Style effectiveSiblingStyle = sibling.style().merge(fullResult.style(),
+                Style.Merge.Strategy.IF_ABSENT_ON_TARGET);
+
+        assertEquals(NamedTextColor.GOLD, effectiveSiblingStyle.color());
+        assertEquals(ClickEvent.runCommand("/template"), effectiveSiblingStyle.clickEvent());
+        assertEquals(NamedTextColor.RED, findText(fullResult, "provided").color());
+        assertEquals(ClickEvent.runCommand("/provider"), findText(fullResult, "provided").clickEvent());
+
+        final Component partialTemplate = Component.text("before %native_value% after").color(NamedTextColor.GOLD)
+                .clickEvent(ClickEvent.runCommand("/template"))
+                .append(Component.text(" original sibling"));
+        final Component partialResult = replace(partialTemplate, PERCENT, new ExactReplacer('%', '%'), styled);
+        final Component partialSibling = findText(partialResult, " original sibling");
+        final Style effectivePartialSiblingStyle = partialSibling.style().merge(partialResult.style(),
+                Style.Merge.Strategy.IF_ABSENT_ON_TARGET);
+
+        assertEquals("before provided after original sibling", textContent(partialResult));
+        assertEquals(NamedTextColor.GOLD, effectivePartialSiblingStyle.color());
+        assertEquals(ClickEvent.runCommand("/template"), effectivePartialSiblingStyle.clickEvent());
+        assertEquals(NamedTextColor.RED, findText(partialResult, "provided").color());
+
+        final NativeExpansion unstyled = new NativeExpansion() {
+            @Override
+            public Component onComponentRequest(final OfflinePlayer player, final String params) {
+                return Component.text("plain");
+            }
+        };
+        final Component unstyledResult = replace(fullTemplate, PERCENT, new ExactReplacer('%', '%'), unstyled);
+        assertEquals("plain", ((net.kyori.adventure.text.TextComponent) unstyledResult).content());
     }
 
     @Test

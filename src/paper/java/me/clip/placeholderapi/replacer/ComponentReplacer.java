@@ -115,22 +115,34 @@ public class ComponentReplacer {
 
         final Style originalStyle = original.style();
         final Style processedStyle = replaceStyle(originalStyle, eventReplacer, textPattern, textReplacement);
-        if (textReplaced) {
-            result = result.style(result.style().merge(processedStyle, Style.Merge.Strategy.IF_ABSENT_ON_TARGET));
-        } else if (!processedStyle.equals(originalStyle)) {
-            result = result.style(processedStyle);
-        }
-
+        List<Component> children = null;
         if (!original.children().isEmpty()) {
-            final List<Component> children = new ArrayList<>();
+            children = new ArrayList<>();
             for (Component child : original.children()) {
                 children.add(replaceOriginal(child, eventReplacer, textPattern, textReplacement));
             }
-            if (textReplaced) {
+        }
+
+        if (textReplaced) {
+            final Style inheritedResultStyle = result.style().merge(processedStyle,
+                    Style.Merge.Strategy.IF_ABSENT_ON_TARGET);
+            if (children != null && !inheritedResultStyle.equals(processedStyle)) {
+                final List<Component> siblings = new ArrayList<>();
+                siblings.add(result);
+                siblings.addAll(children);
+                return Component.empty().style(processedStyle).children(siblings);
+            }
+            result = result.style(inheritedResultStyle);
+            if (children != null) {
                 final List<Component> combined = new ArrayList<>(result.children());
                 combined.addAll(children);
                 result = result.children(combined);
-            } else if (!children.equals(original.children())) {
+            }
+        } else {
+            if (!processedStyle.equals(originalStyle)) {
+                result = result.style(processedStyle);
+            }
+            if (children != null && !children.equals(original.children())) {
                 result = result.children(children);
             }
         }
