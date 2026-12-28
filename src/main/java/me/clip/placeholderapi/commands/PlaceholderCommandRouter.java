@@ -159,15 +159,15 @@ public final class PlaceholderCommandRouter implements CommandExecutor, TabCompl
         if (update && result.getCode() == PapiCommandBehavior.Code.PENDING) {
             @SuppressWarnings("unchecked") final List<PapiCommandBehavior.CloudExpansion> selected =
                     (List<PapiCommandBehavior.CloudExpansion>) result.getData();
-            boolean complete;
-            synchronized (updateLock) {
-                expectedUpdates[0] = selected.size();
-                complete = completedUpdates.size() == expectedUpdates[0];
-            }
             final List<String> names = new ArrayList<>();
             for (final PapiCommandBehavior.CloudExpansion expansion : selected) names.add(expansion.getName());
             Msg.msg(sender, "&aUpdating expansions: " + names.stream()
                     .collect(java.util.stream.Collectors.joining("&7, &6", "&8[&6", "&8]&r")));
+            final boolean complete;
+            synchronized (updateLock) {
+                expectedUpdates[0] = selected.size();
+                complete = completedUpdates.size() == expectedUpdates[0];
+            }
             if (complete) renderUpdateResults(sender, completedUpdates);
         } else if (!update) {
             render(sender, "ecloud " + child, arguments, result);

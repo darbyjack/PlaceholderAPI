@@ -326,7 +326,8 @@ public final class PapiCommandBehavior {
             return result(Code.OK, command, null, immutable(values));
         }
         if ("dump".equals(command)) {
-            ops.postDump(makeDump(ops.pluginInfo(), ops.localExpansions(), ops.expansionFiles()), callbackFor(callback, "dump"));
+            // Each platform builds its complete native diagnostic payload.
+            ops.postDump(null, callbackFor(callback, "dump"));
             return result(Code.PENDING, command, null, null);
         }
         if ("info".equals(command)) {
@@ -626,16 +627,6 @@ public final class PapiCommandBehavior {
     }
     private static Help cloudHelp() {
         return new Help(null, true);
-    }
-    private static String makeDump(final PluginInfo plugin, final List<Expansion> expansions, final List<String> files) {
-        final StringBuilder out = new StringBuilder("PlaceholderAPI: ").append(plugin.pluginVersion).append('\n')
-                .append("Platform: ").append(plugin.platform).append('\n').append("Server: ").append(plugin.serverVersion)
-                .append('\n').append("Java: ").append(plugin.javaVersion).append('\n').append("Expansions:\n");
-        for (final Expansion expansion : expansions) out.append("  ").append(expansion.identifier).append(" [")
-                .append(expansion.author).append(", ").append(expansion.version).append("]\n");
-        out.append("Expansion files:\n");
-        for (final String file : files) out.append("  ").append(file).append('\n');
-        return out.toString();
     }
     private static List<CloudExpansion> selectCloud(final CloudSnapshot snapshot, final String target) {
         final List<CloudExpansion> values = new ArrayList<>();

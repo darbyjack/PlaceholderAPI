@@ -37,7 +37,7 @@ class PapiCommandBehaviorTest {
         assertEquals(PapiCommandBehavior.ParseMode.BROADCAST,
                 data(exec("bcparse", "bcparse", "--null", "hello", "world"), PapiCommandBehavior.ParseResult.class).getMode());
         assertEquals(PapiCommandBehavior.ParseMode.RELATIONAL,
-                data(exec("parserel", "parserel", "Alex", "Sam", "hello"), PapiCommandBehavior.ParseResult.class).getMode());
+                data(exec("parserel", "parserel", "PlayerOne", "PlayerTwo", "hello"), PapiCommandBehavior.ParseResult.class).getMode());
         assertEquals(PapiCommandBehavior.Code.PLAYER_REQUIRED,
                 PapiCommandBehavior.execute("parse", "parse", Arrays.asList("me", "hi"),
                         capabilities(false, true, true, true), ops, null, null).getCode());
@@ -58,7 +58,7 @@ class PapiCommandBehaviorTest {
         assertEquals("Self", ops.relationalSecond.getName());
 
         assertEquals(PapiCommandBehavior.Code.PLAYER_REQUIRED, PapiCommandBehavior.execute("parse", "parserel",
-                Arrays.asList("me", "Sam", "hello"), capabilities(false, true, true, true), ops, null, null).getCode());
+                Arrays.asList("me", "PlayerTwo", "hello"), capabilities(false, true, true, true), ops, null, null).getCode());
     }
 
     @Test
@@ -120,6 +120,7 @@ class PapiCommandBehaviorTest {
         assertEquals(PapiCommandBehavior.Code.PENDING, PapiCommandBehavior.execute("dump", "dump",
                 Collections.<String>emptyList(), capabilities(true, true, true, true), ops, null, completed::add).getCode());
         assertEquals(PapiCommandBehavior.Code.ASYNC_SUCCESS, completed.get(0).getCode());
+        assertTrue(ops.postedDump == null);
         completed.clear();
         assertEquals(PapiCommandBehavior.Code.PENDING, PapiCommandBehavior.execute("register", "register",
                 Collections.singletonList("beta.jar"), capabilities(true, true, true, true), ops, null, completed::add).getCode());
@@ -129,14 +130,14 @@ class PapiCommandBehaviorTest {
     @Test
     void completionHandlesPermissionProfilesAndMessagePlaceholders() {
         assertEquals(Arrays.asList("%beta_bar%", "%beta_baz%"), PapiCommandBehavior.complete("parse", "parse",
-                Arrays.asList("Alex", "%beta_b"), capabilities(true, true, true, true), ops));
-        assertEquals(Collections.singletonList("Alex"), PapiCommandBehavior.complete("parse", "parserel",
-                Collections.singletonList("A"), capabilities(true, true, true, true), ops));
-        assertEquals(Collections.singletonList("Sam"), PapiCommandBehavior.complete("parse", "parserel",
-                Arrays.asList("Alex", "S"), capabilities(true, true, true, true), ops));
-        assertTrue(PapiCommandBehavior.complete("parse", "parserel", Arrays.asList("Alex", "Sam", "message"),
+                Arrays.asList("PlayerOne", "%beta_b"), capabilities(true, true, true, true), ops));
+        assertEquals(Collections.singletonList("PlayerOne"), PapiCommandBehavior.complete("parse", "parserel",
+                Collections.singletonList("PlayerO"), capabilities(true, true, true, true), ops));
+        assertEquals(Collections.singletonList("PlayerTwo"), PapiCommandBehavior.complete("parse", "parserel",
+                Arrays.asList("PlayerOne", "PlayerT"), capabilities(true, true, true, true), ops));
+        assertTrue(PapiCommandBehavior.complete("parse", "parserel", Arrays.asList("PlayerOne", "PlayerTwo", "message"),
                 capabilities(true, true, true, true), ops).isEmpty());
-        assertTrue(PapiCommandBehavior.complete("parse", "parse", Arrays.asList("Alex", "%beta_bar%"),
+        assertTrue(PapiCommandBehavior.complete("parse", "parse", Arrays.asList("PlayerOne", "%beta_bar%"),
                 capabilities(true, true, true, true), ops).isEmpty());
         assertTrue(PapiCommandBehavior.complete("parse", "parse", Collections.singletonList("A"),
                 capabilities(true, true, true, true, false), ops).isEmpty());
@@ -194,6 +195,7 @@ class PapiCommandBehaviorTest {
         private PapiCommandBehavior.PlayerRef relationalFirst;
         private PapiCommandBehavior.PlayerRef relationalSecond;
         private String dispatched;
+        private String postedDump;
         private final List<PapiCommandBehavior.Expansion> local = Arrays.asList(
                 new PapiCommandBehavior.Expansion("beta", "Beta", "B", "1", null, true, Collections.singletonList("%beta_bar%")),
                 new PapiCommandBehavior.Expansion("alpha", "Alpha", "A", "1", null, true, Collections.singletonList("bar")));
@@ -205,7 +207,7 @@ class PapiCommandBehaviorTest {
         @Override public boolean reloadConfiguration(final boolean safetyCheck) { return !safetyCheck || reloadAllowed; }
         @Override public PapiCommandBehavior.PlayerRef senderPlayer() { return new FakePlayer("Self"); }
         @Override public PapiCommandBehavior.PlayerRef resolvePlayer(final String name) { return new FakePlayer(name); }
-        @Override public List<String> onlinePlayerNames() { return Arrays.asList("Alex", "Sam"); }
+        @Override public List<String> onlinePlayerNames() { return Arrays.asList("PlayerOne", "PlayerTwo"); }
         @Override public String parsePlaceholders(final PapiCommandBehavior.PlayerRef player, final String message,
                                                   final PapiCommandBehavior.ExecutionPolicy policy) {
             lastParsedTarget = player;
@@ -218,7 +220,10 @@ class PapiCommandBehaviorTest {
             return "rel:" + message;
         }
         @Override public void sendParsed(final PapiCommandBehavior.ParseMode mode, final String text) { }
-        @Override public void postDump(final String dump, final PapiCommandBehavior.Callback<String> callback) { callback.complete("paste-key", null); }
+        @Override public void postDump(final String dump, final PapiCommandBehavior.Callback<String> callback) {
+            postedDump = dump;
+            callback.complete("paste-key", null);
+        }
         @Override public void registerFile(final String file, final PapiCommandBehavior.ExecutionPolicy policy,
                                            final PapiCommandBehavior.Callback<PapiCommandBehavior.Expansion> callback) {
             callback.complete(local.get(0), null);

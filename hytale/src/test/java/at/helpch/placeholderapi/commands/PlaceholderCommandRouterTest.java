@@ -140,12 +140,12 @@ final class PlaceholderCommandRouterTest {
                 PapiCommandBehavior.Operations.class.getClassLoader(),
                 new Class<?>[]{PapiCommandBehavior.Operations.class},
                 (proxy, method, arguments) -> method.getName().equals("onlinePlayerNames")
-                        ? List.of("Alex", "Sam") : null);
+                        ? List.of("PlayerOne", "PlayerTwo") : null);
         PapiCommandBehavior.Capabilities sharedCompletion = new PapiCommandBehavior.Capabilities(
                 CommandCatalog.Profile.HYTALE, true, false, false, true, true, permission -> true, null);
 
-        assertEquals(List.of("Sam"), PapiCommandBehavior.complete("parse", "parserel",
-                List.of("Alex", "S"), sharedCompletion, operations));
+        assertEquals(List.of("PlayerTwo"), PapiCommandBehavior.complete("parse", "parserel",
+                List.of("PlayerOne", "PlayerT"), sharedCompletion, operations));
         assertFalse(HytaleCommandBehavior.capabilities(ConsoleSender.INSTANCE).isCompletionAvailable());
     }
 

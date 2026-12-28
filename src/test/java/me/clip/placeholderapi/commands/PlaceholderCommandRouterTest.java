@@ -32,6 +32,9 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashSet;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -193,15 +196,61 @@ class PlaceholderCommandRouterTest {
     }
 
     @Test
+    void updateStartMessagePrecedesAConcurrentLastCallback() throws InterruptedException {
+        final List<String> messages = Collections.synchronizedList(new ArrayList<>());
+        final FakeOperations operations = new FakeOperations();
+        operations.deferUpdate = true;
+        final PlaceholderCommandRouter router = new PlaceholderCommandRouter(null, operations);
+        final CountDownLatch startMessageEntered = new CountDownLatch(1);
+        final CountDownLatch allowStartMessageReturn = new CountDownLatch(1);
+        final AtomicReference<Throwable> commandFailure = new AtomicReference<>();
+        final CommandSender sender = (CommandSender) Proxy.newProxyInstance(CommandSender.class.getClassLoader(),
+                new Class<?>[]{CommandSender.class}, (proxy, method, arguments) -> {
+                    if (method.getName().equals("hasPermission")) return true;
+                    if (method.getName().equals("sendMessage")) {
+                        final String message = (String) arguments[0];
+                        if (message.startsWith("§aUpdating expansions:")) {
+                            startMessageEntered.countDown();
+                            if (!allowStartMessageReturn.await(5, TimeUnit.SECONDS))
+                                throw new AssertionError("start message was not released");
+                        }
+                        messages.add(message);
+                        return null;
+                    }
+                    return null;
+                });
+        final Thread commandThread = new Thread(() -> {
+            try {
+                router.onCommand(sender, new TestCommand(), "papi", new String[]{"ecloud", "update", "all"});
+            } catch (final Throwable failure) {
+                commandFailure.set(failure);
+            }
+        });
+
+        commandThread.start();
+        assertTrue(startMessageEntered.await(5, TimeUnit.SECONDS));
+        operations.completeUpdate(new PapiCommandBehavior.TransferResult("demo.jar"), null);
+        assertTrue(messages.isEmpty());
+        allowStartMessageReturn.countDown();
+        commandThread.join(5000);
+
+        assertTrue(!commandThread.isAlive());
+        assertTrue(commandFailure.get() == null);
+        assertEquals(3, messages.size());
+        assertTrue(messages.get(0).startsWith("§aUpdating expansions:"));
+        assertTrue(messages.get(1).contains("Successfully downloaded updates"));
+    }
+
+    @Test
     void routesParseAndEcloudCompletionThroughSharedBehavior() {
         final PlaceholderCommandRouter router = new PlaceholderCommandRouter(null, new FakeOperations());
         final Command command = new TestCommand();
         final CommandSender allowed = sender(new HashSet<>(Arrays.asList("placeholderapi.parse", "placeholderapi.ecloud")), new ArrayList<>());
 
         assertEquals(Arrays.asList("%demo_one%", "%demo_two%"), router.onTabComplete(allowed, command, "papi",
-                new String[]{"parse", "Alex", "%demo_"}));
-        assertEquals(Collections.singletonList("Sam"), router.onTabComplete(allowed, command, "papi",
-                new String[]{"parserel", "Alex", "S"}));
+                new String[]{"parse", "PlayerOne", "%demo_"}));
+        assertEquals(Collections.singletonList("PlayerTwo"), router.onTabComplete(allowed, command, "papi",
+                new String[]{"parserel", "PlayerOne", "PlayerT"}));
         assertEquals(Collections.singletonList("info"), router.onTabComplete(allowed, command, "papi",
                 new String[]{"ecloud", "in"}));
         assertEquals(Collections.singletonList("Demo_Cloud"), router.onTabComplete(allowed, command, "papi",
@@ -220,7 +269,7 @@ class PlaceholderCommandRouterTest {
         assertEquals(1, operations.localExpansionReads);
 
         router.onCommand(sender(Collections.singleton("placeholderapi.parse"), messages), command, "papi",
-                new String[]{"parse", "Alex", "hello"});
+                new String[]{"parse", "PlayerOne", "hello"});
         assertEquals(1, operations.parseCalls);
         assertEquals(1, operations.parsedSends);
 
@@ -277,7 +326,7 @@ class PlaceholderCommandRouterTest {
         @Override public boolean reloadConfiguration(final boolean safetyCheck) { return false; }
         @Override public PapiCommandBehavior.PlayerRef senderPlayer() { return null; }
         @Override public PapiCommandBehavior.PlayerRef resolvePlayer(final String name) { return new PapiCommandBehavior.PlayerRef() { public String getName() { return name; } public boolean isOnline() { return true; } }; }
-        @Override public List<String> onlinePlayerNames() { return Arrays.asList("Alex", "Sam"); }
+        @Override public List<String> onlinePlayerNames() { return Arrays.asList("PlayerOne", "PlayerTwo"); }
         @Override public String parsePlaceholders(final PapiCommandBehavior.PlayerRef player, final String message, final PapiCommandBehavior.ExecutionPolicy policy) { parseCalls++; return message; }
         @Override public String parseRelational(final PapiCommandBehavior.PlayerRef first, final PapiCommandBehavior.PlayerRef second, final String message, final PapiCommandBehavior.ExecutionPolicy policy) { return message; }
         @Override public void sendParsed(final PapiCommandBehavior.ParseMode mode, final String text) { parsedSends++; }

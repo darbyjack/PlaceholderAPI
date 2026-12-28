@@ -330,25 +330,37 @@ public final class HytaleCommandAdapter {
         private final List<PapiCommandBehavior.Outcome> completed = new ArrayList<>();
         private int expected = -1;
         private boolean update;
-        synchronized void accept(final PapiCommandBehavior.Outcome outcome) {
-            completed.add(outcome);
-            flush();
+        void accept(final PapiCommandBehavior.Outcome outcome) {
+            final List<PapiCommandBehavior.Outcome> ready;
+            synchronized (this) {
+                completed.add(outcome);
+                ready = takeCompleted();
+            }
+            renderCompleted(ready);
         }
-        synchronized void expect(final int expected, final boolean update) {
-            this.expected = expected;
-            this.update = update;
-            flush();
+        void expect(final int expected, final boolean update) {
+            final List<PapiCommandBehavior.Outcome> ready;
+            synchronized (this) {
+                this.expected = expected;
+                this.update = update;
+                ready = takeCompleted();
+            }
+            renderCompleted(ready);
         }
-        private void flush() {
-            if (expected < 0 || completed.size() < expected) return;
+        private List<PapiCommandBehavior.Outcome> takeCompleted() {
+            if (expected < 0 || completed.size() < expected) return null;
             final List<PapiCommandBehavior.Outcome> result = List.copyOf(completed);
+            expected = -1;
+            completed.clear();
+            return result;
+        }
+        private void renderCompleted(final List<PapiCommandBehavior.Outcome> result) {
+            if (result == null) return;
             if (result.stream().anyMatch(value -> value.getCode() == PapiCommandBehavior.Code.ASYNC_FAILURE)) {
                 renderAsync(result.stream().filter(value -> value.getCode() == PapiCommandBehavior.Code.ASYNC_FAILURE).findFirst().orElseThrow());
             } else if (update) {
                 renderUpdateCompletions(result);
             } else if (!result.isEmpty()) renderAsync(result.getFirst());
-            expected = -1;
-            completed.clear();
         }
     }
 
