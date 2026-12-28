@@ -32,6 +32,18 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class CommandCatalogTest {
 
     @Test
+    void catalogsEveryExistingRootAndEcloudLabel() {
+        for (final String label : Arrays.asList("help", "info", "list", "dump", "ecloud", "parse",
+                "bcparse", "parserel", "cmdparse", "reload", "version", "register", "unregister")) {
+            assertTrue(PlaceholderCommandCatalogs.root().find(label) != null, label);
+        }
+        for (final String label : Arrays.asList("clear", "download", "info", "list", "placeholders",
+                "refresh", "status", "update")) {
+            assertTrue(PlaceholderCommandCatalogs.ecloud().find(label) != null, "ecloud " + label);
+        }
+    }
+
+    @Test
     void sharesAliasesAndProfilesPermissionRules() {
         final CommandCatalog root = PlaceholderCommandCatalogs.root();
 
