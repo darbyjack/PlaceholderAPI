@@ -94,6 +94,12 @@ class PapiCommandBehaviorTest {
     void completionHandlesPermissionProfilesAndMessagePlaceholders() {
         assertEquals(Arrays.asList("%beta_bar%", "%beta_baz%"), PapiCommandBehavior.complete("parse", "parse",
                 Arrays.asList("Alex", "%beta_b"), capabilities(true, true, true, true), ops));
+        assertEquals(Collections.singletonList("Alex"), PapiCommandBehavior.complete("parse", "parserel",
+                Collections.singletonList("A"), capabilities(true, true, true, true), ops));
+        assertEquals(Collections.singletonList("Sam"), PapiCommandBehavior.complete("parse", "parserel",
+                Arrays.asList("Alex", "S"), capabilities(true, true, true, true), ops));
+        assertTrue(PapiCommandBehavior.complete("parse", "parserel", Arrays.asList("Alex", "Sam", "message"),
+                capabilities(true, true, true, true), ops).isEmpty());
         assertTrue(PapiCommandBehavior.complete("parse", "parse", Arrays.asList("Alex", "%beta_bar%"),
                 capabilities(true, true, true, true), ops).isEmpty());
         assertTrue(PapiCommandBehavior.complete("parse", "parse", Collections.singletonList("A"),

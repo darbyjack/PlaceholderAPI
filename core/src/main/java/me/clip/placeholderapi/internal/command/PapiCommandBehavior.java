@@ -527,14 +527,14 @@ public final class PapiCommandBehavior {
             if (!cap.allowed(PlaceholderCommandCatalogs.root(), child) || args.size() > 1) return Collections.emptyList();
             return filter(ops.expansionFiles(), last(args));
         }
-        if (isParse(command)) return parseCompletion(command, args, cap, ops);
+        if (isParse(command)) return parseCompletion(command, child, args, cap, ops);
         return Collections.emptyList();
     }
 
-    private static List<String> parseCompletion(final String command, final List<String> args,
+    private static List<String> parseCompletion(final String command, final String alias, final List<String> args,
                                                 final Capabilities cap, final Operations ops) {
         if (!cap.allowed(PlaceholderCommandCatalogs.root(), command)) return Collections.emptyList();
-        final boolean relational = "parserel".equals(command);
+        final boolean relational = "parserel".equals(alias);
         final int targets = relational ? 2 : 1;
         if (relational && args.size() <= targets || !relational && args.size() <= 1) {
             final List<String> names = new ArrayList<>(ops.onlinePlayerNames());
