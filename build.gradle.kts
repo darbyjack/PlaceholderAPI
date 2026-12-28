@@ -57,7 +57,6 @@ dependencies {
 }
 
 java {
-    toolchain.languageVersion.set(JavaLanguageVersion.of(25))
     sourceCompatibility = JavaVersion.VERSION_1_8
     targetCompatibility = JavaVersion.VERSION_1_8
 
@@ -122,7 +121,7 @@ tasks {
     }
 
     named<Jar>("jar") {
-        enabled = false
+        archiveClassifier.set("unshaded")
     }
 
     withType<JavaCompile>().configureEach {

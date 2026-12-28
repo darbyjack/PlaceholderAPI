@@ -1,13 +1,17 @@
-name: "Test compiling against Java 8, 11 and 16"
+name: "Build Java 8-targeted Bukkit artifact"
 
 on:
   pull_request:
     branches:
     - development
     paths:
-    - "../../spigot/**"
-    - "../../paper/**"
+    - "src/main/**"
+    - "src/paper/**"
+    - "src/nativeComponent/**"
+    - "core/**"
     - "build.gradle.kts"
+    - "gradle/**"
+    - "gradle.properties"
     - "settings.gradle.kts"
 
 jobs:
@@ -16,18 +20,16 @@ jobs:
       fail-fast: false
       max-parallel: 4
       matrix:
-        java-version: [8, 11, 16]
-    name: "Compile jar against ${{ matrix.java-version }}"
+        java-version: [21, 25]
+    name: "Build with Gradle JVM ${{ matrix.java-version }}"
     runs-on: ubuntu-latest
     steps:
     - name: "Checkout Code"
-      uses: actions/checkout@v2
-    - name: "Prepare Java ${{ matrix.java-version }}"
-      uses: actions/setup-java@v2
+      uses: actions/checkout@v7
+    - name: "Prepare Gradle JVM ${{ matrix.java-version }}"
+      uses: actions/setup-java@v6
       with:
-        distribution: "adopt"
+        distribution: "temurin"
         java-version: "${{ matrix.java-version }}"
-    - name: "Make build.gradle executable"
-      run: "chmod +x gradlew"
-    - name: "Build jar with Java ${{ matrix.java-version }}"
-      run: "./gradlew shadowJar"
+    - name: "Build Bukkit distribution"
+      run: "./gradlew :shadowJar"
