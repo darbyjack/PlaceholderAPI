@@ -20,27 +20,14 @@
 
 package me.clip.placeholderapi.commands;
 
-import com.google.common.collect.ImmutableList;
-import com.google.common.collect.ImmutableMap;
-
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
-import java.util.Map;
 
 import me.clip.placeholderapi.PlaceholderAPIPlugin;
-import me.clip.placeholderapi.commands.impl.cloud.CommandECloud;
-import me.clip.placeholderapi.commands.impl.local.CommandDump;
-import me.clip.placeholderapi.commands.impl.local.CommandExpansionRegister;
-import me.clip.placeholderapi.commands.impl.local.CommandExpansionUnregister;
 import me.clip.placeholderapi.commands.impl.local.CommandHelp;
-import me.clip.placeholderapi.commands.impl.local.CommandInfo;
-import me.clip.placeholderapi.commands.impl.local.CommandList;
-import me.clip.placeholderapi.commands.impl.local.CommandParse;
-import me.clip.placeholderapi.commands.impl.local.CommandReload;
-import me.clip.placeholderapi.commands.impl.local.CommandVersion;
 import me.clip.placeholderapi.internal.command.CommandCatalog;
 import me.clip.placeholderapi.internal.command.PlaceholderCommandCatalogs;
 import me.clip.placeholderapi.internal.command.PapiCommandBehavior;
@@ -71,32 +58,14 @@ import org.bukkit.command.CommandExecutor;
 import org.bukkit.command.CommandSender;
 import org.bukkit.command.TabCompleter;
 import org.jetbrains.annotations.NotNull;
-import org.jetbrains.annotations.Unmodifiable;
 
 public final class PlaceholderCommandRouter implements CommandExecutor, TabCompleter {
-    @Unmodifiable
-    private static final List<PlaceholderCommand> COMMANDS = ImmutableList.of(new CommandHelp(),
-            new CommandInfo(),
-            new CommandList(),
-            new CommandDump(),
-            new CommandECloud(),
-            new CommandParse(),
-            new CommandReload(),
-            new CommandVersion(),
-            new CommandExpansionRegister(),
-            new CommandExpansionUnregister());
-
     private static final CommandCatalog COMMAND_CATALOG = PlaceholderCommandCatalogs.root();
 
 
     @NotNull
     private final PlaceholderAPIPlugin plugin;
     private final PapiCommandBehavior.Operations testOperations;
-    @NotNull
-    @Unmodifiable
-    private final Map<String, PlaceholderCommand> commands;
-
-
     public PlaceholderCommandRouter(@NotNull final PlaceholderAPIPlugin plugin) {
         this(plugin, null);
     }
@@ -105,14 +74,6 @@ public final class PlaceholderCommandRouter implements CommandExecutor, TabCompl
                              final PapiCommandBehavior.Operations operations) {
         this.plugin = plugin;
         this.testOperations = operations;
-
-        final ImmutableMap.Builder<String, PlaceholderCommand> commands = ImmutableMap.builder();
-
-        for (final PlaceholderCommand command : COMMANDS) {
-            command.getLabels().forEach(label -> commands.put(label, command));
-        }
-
-        this.commands = commands.build();
     }
 
 
@@ -143,7 +104,7 @@ public final class PlaceholderCommandRouter implements CommandExecutor, TabCompl
         final List<String> suggestions = new ArrayList<>();
 
         if (args.length > 1) {
-            final PlaceholderCommand target = this.commands.get(args[0].toLowerCase(Locale.ROOT));
+            final CommandCatalog.Command target = COMMAND_CATALOG.find(args[0]);
 
             if (target != null) {
                 if ("ecloud".equalsIgnoreCase(args[0])) {
