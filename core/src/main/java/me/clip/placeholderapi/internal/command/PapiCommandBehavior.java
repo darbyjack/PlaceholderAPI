@@ -17,15 +17,18 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
+import java.util.function.Predicate;
 
 /** Shared PlaceholderAPI local and eCloud workflows. Platform adapters provide data and operations. */
 public final class PapiCommandBehavior {
 
     public enum Code {
-        OK, HELP, UNKNOWN_COMMAND, INVALID_ARGUMENTS, PLAYER_REQUIRED, TARGET_NOT_FOUND,
+        OK, HELP, UNKNOWN_COMMAND, DENIED, INVALID_ARGUMENTS, PLAYER_REQUIRED, TARGET_NOT_FOUND, RELOAD_BLOCKED,
         CLOUD_DISABLED, CLOUD_DATA_UNAVAILABLE, TRANSFER_UNAVAILABLE, INVALID_PAGE, PAGE_OUT_OF_RANGE
     }
     public enum ParseMode { MESSAGE, BROADCAST, COMMAND, RELATIONAL }
+    /** Scheduling requested from the adapter for an operation. */
+    public enum ExecutionPolicy { CALLER_THREAD, SENDER_EXECUTOR, ASYNC_THEN_MAIN_THREAD }
     public enum CompletionSource { LOCAL_IDENTIFIERS, EXPANSION_FILES, PLAYERS, CLOUD_NAMES,
         CLOUD_VERSIONS, CLOUD_OPTIONS, CLOUD_AUTHORS, CLOUD_PAGES, UPDATE_TARGETS }
 
@@ -37,17 +40,21 @@ public final class PapiCommandBehavior {
         private final boolean senderIsPlayer;
         private final boolean cloudEnabled;
         private final boolean cloudHasData;
+        private final Predicate<String> hasPermission;
 
         public Capabilities(final CommandCatalog.Profile permissionProfile, final boolean completionAvailable,
                             final boolean cloudTransferAvailable, final boolean senderIsPlayer,
-                            final boolean cloudEnabled, final boolean cloudHasData) {
+                            final boolean cloudEnabled, final boolean cloudHasData,
+                            final Predicate<String> hasPermission) {
             if (permissionProfile == null) throw new NullPointerException("permissionProfile");
+            if (hasPermission == null) throw new NullPointerException("hasPermission");
             this.permissionProfile = permissionProfile;
             this.completionAvailable = completionAvailable;
             this.cloudTransferAvailable = cloudTransferAvailable;
             this.senderIsPlayer = senderIsPlayer;
             this.cloudEnabled = cloudEnabled;
             this.cloudHasData = cloudHasData;
+            this.hasPermission = hasPermission;
         }
         public CommandCatalog.Profile getPermissionProfile() { return permissionProfile; }
         public boolean isCompletionAvailable() { return completionAvailable; }
@@ -55,6 +62,16 @@ public final class PapiCommandBehavior {
         public boolean isSenderPlayer() { return senderIsPlayer; }
         public boolean isCloudEnabled() { return cloudEnabled; }
         public boolean hasCloudData() { return cloudHasData; }
+        public boolean isAllowed(final CommandCatalog catalog, final String label) {
+            final CommandCatalog.Command definition = catalog.find(label);
+            return definition != null && definition.isAllowed(permissionProfile, hasPermission);
+        }
+        public ExecutionPolicy getParsePolicy() {
+            return permissionProfile == CommandCatalog.Profile.HYTALE
+                    ? ExecutionPolicy.SENDER_EXECUTOR : ExecutionPolicy.CALLER_THREAD;
+        }
+        public ExecutionPolicy getRegisterPolicy() { return ExecutionPolicy.ASYNC_THEN_MAIN_THREAD; }
+        public boolean requiresReloadSafetyCheck() { return permissionProfile == CommandCatalog.Profile.BUKKIT; }
     }
 
     /** Operation/data port. Methods return display-ready data, while adapters own message formatting. */
@@ -63,10 +80,11 @@ public final class PapiCommandBehavior {
         String localInfo(String identifier);
         String localList();
         String localDump();
-        String localParse(ParseMode mode, List<String> targets, String message);
-        String localRegister(String fileName);
+        String localParse(ParseMode mode, List<String> targets, String message, ExecutionPolicy policy);
+        String localRegister(String fileName, ExecutionPolicy policy);
         String localUnregister(String identifier);
-        String localReload();
+        /** The port performs the safety check when requested and returns false when reload was blocked. */
+        boolean localReload(boolean safetyCheck);
         String localVersion();
         String cloudHelp();
         String cloudClear();
@@ -75,9 +93,13 @@ public final class PapiCommandBehavior {
         String cloudInfo(String name, String version);
         String cloudList(String target, Integer page, boolean fullListing);
         String cloudPlaceholders(String name);
-        String cloudDownload(String name, String version);
-        String cloudUpdate(String target);
         List<String> values(CompletionSource source, List<String> arguments);
+    }
+
+    /** Optional transfer capability. CF adapters omit this port entirely. */
+    public interface CloudTransfer {
+        String download(String name, String version);
+        String update(String target);
     }
 
     public static final class Outcome {
@@ -101,11 +123,29 @@ public final class PapiCommandBehavior {
     public static Outcome execute(final String commandOrEcloud, final String alias,
                                   final List<String> arguments, final Capabilities capabilities,
                                   final Operations operations) {
+        return execute(commandOrEcloud, alias, arguments, capabilities, operations, null);
+    }
+
+    /** Transfer operations are a separate optional port so CF source sets can omit the downloader. */
+    public static Outcome execute(final String commandOrEcloud, final String alias,
+                                  final List<String> arguments, final Capabilities capabilities,
+                                  final Operations operations, final CloudTransfer transfer) {
         final String command = normalize(commandOrEcloud);
         final String usedAlias = normalize(alias == null ? command : alias);
         final List<String> args = arguments == null ? Collections.<String>emptyList() : arguments;
         if (operations == null || capabilities == null) throw new NullPointerException("capabilities and operations");
-        if ("ecloud".equals(command)) return ecloud(usedAlias, args, capabilities, operations);
+        if ("ecloud".equals(command)) {
+            if (!usedAlias.isEmpty() && PlaceholderCommandCatalogs.ecloud().find(usedAlias) == null)
+                return outcome(Code.UNKNOWN_COMMAND, "ecloud " + usedAlias, null, null);
+            if (!capabilities.isAllowed(PlaceholderCommandCatalogs.root(), "ecloud"))
+                return outcome(Code.DENIED, command, null, null);
+            if (!usedAlias.isEmpty() && !capabilities.isAllowed(PlaceholderCommandCatalogs.ecloud(), usedAlias))
+                return outcome(Code.DENIED, "ecloud " + usedAlias, null, null);
+            return ecloud(usedAlias, args, capabilities, operations, transfer);
+        }
+        if (!isLocalCommand(command)) return outcome(Code.UNKNOWN_COMMAND, command, null, null);
+        if (!capabilities.isAllowed(PlaceholderCommandCatalogs.root(), usedAlias))
+            return outcome(Code.DENIED, command, null, null);
         final String first;
         switch (command) {
             case "help": return success(command, operations.localHelp());
@@ -118,11 +158,13 @@ public final class PapiCommandBehavior {
                 return parse(command, usedAlias, args, capabilities, operations);
             case "register":
                 first = required(command, args, 0, "register <file>");
-                return first == null ? invalid(command, "register <file>") : result(command, operations.localRegister(first));
+                return first == null ? invalid(command, "register <file>")
+                        : result(command, operations.localRegister(first, capabilities.getRegisterPolicy()));
             case "unregister":
                 first = required(command, args, 0, "unregister <expansion>");
                 return first == null ? invalid(command, "unregister <expansion>") : result(command, operations.localUnregister(first));
-            case "reload": return success(command, operations.localReload());
+            case "reload": return operations.localReload(capabilities.requiresReloadSafetyCheck())
+                    ? success(command, null) : outcome(Code.RELOAD_BLOCKED, command, null, null);
             case "version": return success(command, operations.localVersion());
             default: return outcome(Code.UNKNOWN_COMMAND, command, null, null);
         }
@@ -145,11 +187,12 @@ public final class PapiCommandBehavior {
         final ParseMode mode = relational ? ParseMode.RELATIONAL : "bcparse".equals(alias)
                 ? ParseMode.BROADCAST : "cmdparse".equals(alias) ? ParseMode.COMMAND : ParseMode.MESSAGE;
         return result(command, operations.localParse(mode, targets,
-                join(args, relational ? 2 : 1)));
+                join(args, relational ? 2 : 1), capabilities.getParsePolicy()));
     }
 
     private static Outcome ecloud(final String alias, final List<String> args,
-                                  final Capabilities capabilities, final Operations operations) {
+                                  final Capabilities capabilities, final Operations operations,
+                                  final CloudTransfer transfer) {
         if (alias.isEmpty()) return outcome(Code.HELP, "ecloud", null, operations.cloudHelp());
         if (!Arrays.asList("clear", "status", "refresh", "info", "list", "placeholders", "download", "update")
                 .contains(alias)) return outcome(Code.UNKNOWN_COMMAND, "ecloud " + alias, null, null);
@@ -187,15 +230,17 @@ public final class PapiCommandBehavior {
                 return first == null ? invalid(alias, "ecloud placeholders <expansion>")
                         : result(alias, operations.cloudPlaceholders(first));
             case "download":
-                if (!capabilities.isCloudTransferAvailable()) return outcome(Code.TRANSFER_UNAVAILABLE, alias, null, null);
+                if (!capabilities.isCloudTransferAvailable() || transfer == null)
+                    return outcome(Code.TRANSFER_UNAVAILABLE, alias, null, null);
                 first = required(alias, args, 0, "ecloud download <expansion> [version]");
                 return first == null ? invalid(alias, "ecloud download <expansion> [version]")
-                        : result(alias, operations.cloudDownload(first, optional(args, 1)));
+                        : result(alias, transfer.download(first, optional(args, 1)));
             case "update":
-                if (!capabilities.isCloudTransferAvailable()) return outcome(Code.TRANSFER_UNAVAILABLE, alias, null, null);
+                if (!capabilities.isCloudTransferAvailable() || transfer == null)
+                    return outcome(Code.TRANSFER_UNAVAILABLE, alias, null, null);
                 first = required(alias, args, 0, "ecloud update <expansion|all>");
                 return first == null ? invalid(alias, "ecloud update <expansion|all>")
-                        : result(alias, operations.cloudUpdate(first));
+                        : result(alias, transfer.update(first));
             default: return outcome(Code.UNKNOWN_COMMAND, "ecloud " + alias, null, null);
         }
     }
@@ -211,7 +256,10 @@ public final class PapiCommandBehavior {
         final CompletionSource source;
         final int index;
         if ("ecloud".equals(command)) {
-            if (child.isEmpty()) return filter(operations.values(CompletionSource.CLOUD_OPTIONS, args), last(args));
+            if (!capabilities.isAllowed(PlaceholderCommandCatalogs.root(), "ecloud")) return Collections.emptyList();
+            if (child.isEmpty()) return PlaceholderCommandCatalogs.ecloud().suggestions(
+                    capabilities.getPermissionProfile(), last(args), capabilities.hasPermission);
+            if (!capabilities.isAllowed(PlaceholderCommandCatalogs.ecloud(), child)) return Collections.emptyList();
             if ("info".equals(child) || "download".equals(child)) {
                 if ("download".equals(child) && !capabilities.isCloudTransferAvailable()) return Collections.emptyList();
                 if (args.size() <= 1) return filter(operations.values(CompletionSource.CLOUD_NAMES, args), last(args));
@@ -230,11 +278,14 @@ public final class PapiCommandBehavior {
                 source = CompletionSource.UPDATE_TARGETS; index = 0;
             } else return Collections.emptyList();
         } else if ("info".equals(command) || "unregister".equals(command)) {
+            if (!capabilities.isAllowed(PlaceholderCommandCatalogs.root(), child)) return Collections.emptyList();
             source = CompletionSource.LOCAL_IDENTIFIERS; index = 0;
         } else if ("register".equals(command)) {
+            if (!capabilities.isAllowed(PlaceholderCommandCatalogs.root(), child)) return Collections.emptyList();
             source = CompletionSource.EXPANSION_FILES; index = 0;
         } else if ("parse".equals(command) || "bcparse".equals(command) || "cmdparse".equals(command)
                 || "parserel".equals(command)) {
+            if (!capabilities.isAllowed(PlaceholderCommandCatalogs.root(), child)) return Collections.emptyList();
             final int targetIndex = "parserel".equals(command) && !args.isEmpty() ? 1 : 0;
             if (args.size() > targetIndex + 1) return Collections.emptyList();
             source = CompletionSource.PLAYERS; index = targetIndex;
@@ -263,6 +314,10 @@ public final class PapiCommandBehavior {
         return CommandWorkflows.suggestions(values == null ? Collections.<String>emptyList() : values, prefix);
     }
     private static String normalize(final String value) { return value == null ? "" : value.toLowerCase(Locale.ROOT); }
+    private static boolean isLocalCommand(final String command) {
+        return Arrays.asList("help", "info", "list", "dump", "parse", "bcparse", "cmdparse", "parserel",
+                "register", "unregister", "reload", "version").contains(command);
+    }
     private static Outcome success(final String command, final String data) { return outcome(Code.OK, command, null, data); }
     private static Outcome result(final String command, final String data) {
         return data == null ? outcome(Code.TARGET_NOT_FOUND, command, null, null) : success(command, data);
