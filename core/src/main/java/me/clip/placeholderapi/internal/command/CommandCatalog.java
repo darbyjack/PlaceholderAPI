@@ -35,7 +35,8 @@ public final class CommandCatalog {
 
     public enum Profile {
         BUKKIT,
-        HYTALE
+        HYTALE,
+        VELOCITY
     }
 
     private final Map<String, Command> commands;
@@ -143,12 +144,19 @@ public final class CommandCatalog {
 
         public Builder add(final String label, final List<String> aliases,
                            final List<String> bukkitPermissions, final List<String> hytalePermissions) {
+            return add(label, aliases, bukkitPermissions, hytalePermissions, bukkitPermissions);
+        }
+
+        public Builder add(final String label, final List<String> aliases,
+                           final List<String> bukkitPermissions, final List<String> hytalePermissions,
+                           final List<String> velocityPermissions) {
             if (label == null || label.trim().isEmpty()) {
                 throw new IllegalArgumentException("Command label cannot be empty");
             }
             final Map<Profile, List<String>> permissions = new LinkedHashMap<>();
             permissions.put(Profile.BUKKIT, bukkitPermissions);
             permissions.put(Profile.HYTALE, hytalePermissions);
+            permissions.put(Profile.VELOCITY, velocityPermissions);
             commands.add(new Command(label, aliases, permissions));
             return this;
         }

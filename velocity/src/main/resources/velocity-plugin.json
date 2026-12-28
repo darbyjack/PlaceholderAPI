@@ -1,0 +1,8 @@
+{
+  "id": "placeholderapi",
+  "name": "PlaceholderAPI",
+  "version": "${version}",
+  "description": "Placeholder provider API for Velocity",
+  "authors": ["PlaceholderAPI Team"],
+  "main": "me.clip.placeholderapi.velocity.PlaceholderAPIVelocityPlugin"
+}

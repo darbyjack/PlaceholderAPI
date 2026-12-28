@@ -50,6 +50,8 @@ class CommandCatalogTest {
         assertEquals("parse", root.find("PARSEREL").getLabel());
         assertEquals(Collections.singletonList("placeholderapi.parse"),
                 root.find("parse").getPermissions(CommandCatalog.Profile.BUKKIT));
+        assertEquals(Collections.singletonList("placeholderapi.parse"),
+                root.find("parse").getPermissions(CommandCatalog.Profile.VELOCITY));
         assertEquals(Arrays.asList("placeholderapi.*", "placeholderapi.admin", "placeholderapi.parse"),
                 root.find("parse").getPermissions(CommandCatalog.Profile.HYTALE));
         assertTrue(root.find("parse").isAllowed(CommandCatalog.Profile.HYTALE,
