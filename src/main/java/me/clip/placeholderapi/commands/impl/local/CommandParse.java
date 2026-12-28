@@ -20,19 +20,14 @@
 
 package me.clip.placeholderapi.commands.impl.local;
 
-import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
-import java.util.Set;
-import java.util.stream.Stream;
 
 import me.clip.placeholderapi.PlaceholderAPI;
 import me.clip.placeholderapi.PlaceholderAPIPlugin;
 import me.clip.placeholderapi.commands.PlaceholderCommand;
-import me.clip.placeholderapi.expansion.PlaceholderExpansion;
 import me.clip.placeholderapi.internal.command.CommandCatalog;
 import me.clip.placeholderapi.internal.command.PapiCommandBehavior;
-import me.clip.placeholderapi.internal.command.PlaceholderCommandCatalogs;
 import me.clip.placeholderapi.util.Msg;
 import org.bukkit.Bukkit;
 import org.bukkit.OfflinePlayer;

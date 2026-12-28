@@ -109,14 +109,30 @@ public final class PapiCommandBehavior {
 
     /** Immutable eCloud expansion record. */
     public static final class CloudExpansion {
-        private final String name, author, latestVersion, updatedAgo;
+        private final String name, author, latestVersion, updatedAgo, description, currentVersion;
+        private final long lastUpdate;
         private final boolean installed, updateAvailable;
         private final List<String> placeholders;
         private final List<CloudVersion> versions;
         public CloudExpansion(final String name, final String author, final String latestVersion,
                               final String updatedAgo, final boolean installed, final boolean updateAvailable,
                               final List<String> placeholders, final List<CloudVersion> versions) {
+            this(name, author, latestVersion, updatedAgo, 0L, installed, updateAvailable, placeholders, versions);
+        }
+        public CloudExpansion(final String name, final String author, final String latestVersion,
+                              final String updatedAgo, final long lastUpdate, final boolean installed,
+                              final boolean updateAvailable, final List<String> placeholders,
+                              final List<CloudVersion> versions) {
+            this(name, author, latestVersion, updatedAgo, lastUpdate, null, null, installed,
+                    updateAvailable, placeholders, versions);
+        }
+        public CloudExpansion(final String name, final String author, final String latestVersion,
+                              final String updatedAgo, final long lastUpdate, final String description,
+                              final String currentVersion, final boolean installed, final boolean updateAvailable,
+                              final List<String> placeholders, final List<CloudVersion> versions) {
             this.name = name; this.author = author; this.latestVersion = latestVersion; this.updatedAgo = updatedAgo;
+            this.description = description; this.currentVersion = currentVersion;
+            this.lastUpdate = lastUpdate;
             this.installed = installed; this.updateAvailable = updateAvailable;
             this.placeholders = immutable(placeholders); this.versions = immutable(versions);
         }
@@ -124,6 +140,9 @@ public final class PapiCommandBehavior {
         public String getAuthor() { return author; }
         public String getLatestVersion() { return latestVersion; }
         public String getUpdatedAgo() { return updatedAgo; }
+        public long getLastUpdate() { return lastUpdate; }
+        public String getDescription() { return description; }
+        public String getCurrentVersion() { return currentVersion; }
         public boolean isInstalled() { return installed; }
         public boolean hasUpdate() { return updateAvailable; }
         public List<String> getPlaceholders() { return placeholders; }
@@ -329,7 +348,11 @@ public final class PapiCommandBehavior {
         if ("unregister".equals(command)) {
             final String name = required(args, 0);
             if (name == null) return invalid(command, "unregister <expansion>");
-            final Expansion expansion = findLocal(ops.localExpansions(), name);
+            final List<Expansion> local = ops.localExpansions();
+            Expansion expansion = null;
+            for (final Expansion candidate : local) {
+                if (equalsIgnoreCase(candidate.getName(), name)) { expansion = candidate; break; }
+            }
             if (expansion == null) return result(Code.TARGET_NOT_FOUND, command, name, null);
             return ops.unregister(expansion.getIdentifier()) ? result(Code.OK, command, null, expansion)
                     : result(Code.TARGET_NOT_FOUND, command, name, null);
@@ -361,8 +384,9 @@ public final class PapiCommandBehavior {
             }
             final PlayerRef player;
             if ("me".equalsIgnoreCase(name)) {
-                if (!cap.isSenderPlayer() || ops.senderPlayer() == null) return result(Code.PLAYER_REQUIRED, command, name, null);
+                if (!cap.isSenderPlayer()) return result(Code.PLAYER_REQUIRED, command, name, null);
                 player = ops.senderPlayer();
+                if (player == null) return result(Code.PLAYER_REQUIRED, command, name, null);
             } else player = ops.resolvePlayer(name);
             if (player == null || (relational && !player.isOnline())) return result(Code.TARGET_NOT_FOUND, command, name, null);
             resolved.add(player);

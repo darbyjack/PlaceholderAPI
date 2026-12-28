@@ -62,6 +62,15 @@ class PlaceholderCommandRouterTest {
     }
 
     @Test
+    void emptyRootInvocationKeepsTheUnrestrictedVersionFallback() {
+        final List<String> messages = new ArrayList<>();
+        final PlaceholderCommandRouter router = new PlaceholderCommandRouter(null, new FakeOperations());
+        assertTrue(router.onCommand(sender(Collections.<String>emptySet(), messages),
+                new TestCommand(), "papi", new String[0]));
+        assertTrue(messages.get(0).startsWith("§b§lPlaceholderAPI §7(§ftest§7)"));
+    }
+
+    @Test
     void filtersRootCompletionsByPermissionAndCaseInsensitivePrefix() {
         final PlaceholderCommandRouter router = new PlaceholderCommandRouter(null);
         final List<String> suggestions = router.onTabComplete(sender(true, new ArrayList<>()),
@@ -103,6 +112,32 @@ class PlaceholderCommandRouterTest {
                 new String[]{"ecloud", "info", "D"}));
     }
 
+    @Test
+    void executesRootParseAndEcloudEffectsOnceThroughOperationsPort() {
+        final FakeOperations operations = new FakeOperations();
+        final PlaceholderCommandRouter router = new PlaceholderCommandRouter(null, operations);
+        final Command command = new TestCommand();
+        final List<String> messages = new ArrayList<>();
+
+        router.onCommand(sender(Collections.singleton("placeholderapi.list"), messages), command, "papi",
+                new String[]{"list"});
+        assertEquals(1, operations.localExpansionReads);
+
+        router.onCommand(sender(Collections.singleton("placeholderapi.parse"), messages), command, "papi",
+                new String[]{"parse", "Alex", "hello"});
+        assertEquals(1, operations.parseCalls);
+        assertEquals(1, operations.parsedSends);
+
+        router.onCommand(sender(Collections.singleton("placeholderapi.ecloud"), messages), command, "papi",
+                new String[]{"ecloud", "clear"});
+        assertEquals(1, operations.cloudClears);
+
+        router.onCommand(sender(Collections.singleton("placeholderapi.ecloud"), messages), command, "papi",
+                new String[]{"ecloud", "update", "all"});
+        assertEquals(1, operations.cloudUpdates);
+        assertTrue(messages.get(messages.size() - 1).contains("Registered expansions:"));
+    }
+
     private static CommandSender sender(final boolean permission, final List<String> messages) {
         return sender(permission ? Collections.singleton("placeholderapi.*") : Collections.<String>emptySet(), messages);
     }
@@ -129,29 +164,36 @@ class PlaceholderCommandRouterTest {
                 });
     }
 
-    private static final class FakeOperations implements PapiCommandBehavior.Operations {
+    private static final class FakeOperations implements PapiCommandBehavior.Operations, PapiCommandBehavior.CloudTransfer {
+        private int localExpansionReads;
+        private int parseCalls;
+        private int parsedSends;
+        private int cloudClears;
+        private int cloudUpdates;
         @Override public PapiCommandBehavior.PluginInfo pluginInfo() { return new PapiCommandBehavior.PluginInfo("test", "Bukkit", "server", "8"); }
-        @Override public List<PapiCommandBehavior.Expansion> localExpansions() { return Collections.singletonList(new PapiCommandBehavior.Expansion("demo", "Demo", "Author", "1", null, true, Arrays.asList("%demo_one%", "%demo_two%"))); }
+        @Override public List<PapiCommandBehavior.Expansion> localExpansions() { localExpansionReads++; return Collections.singletonList(new PapiCommandBehavior.Expansion("demo", "Demo", "Author", "1", null, true, Arrays.asList("%demo_one%", "%demo_two%"))); }
         @Override public List<String> expansionFiles() { return Collections.emptyList(); }
         @Override public boolean unregister(final String id) { return false; }
         @Override public boolean reloadConfiguration(final boolean safetyCheck) { return false; }
         @Override public PapiCommandBehavior.PlayerRef senderPlayer() { return null; }
         @Override public PapiCommandBehavior.PlayerRef resolvePlayer(final String name) { return new PapiCommandBehavior.PlayerRef() { public String getName() { return name; } public boolean isOnline() { return true; } }; }
         @Override public List<String> onlinePlayerNames() { return Arrays.asList("Alex", "Sam"); }
-        @Override public String parsePlaceholders(final PapiCommandBehavior.PlayerRef player, final String message, final PapiCommandBehavior.ExecutionPolicy policy) { return message; }
+        @Override public String parsePlaceholders(final PapiCommandBehavior.PlayerRef player, final String message, final PapiCommandBehavior.ExecutionPolicy policy) { parseCalls++; return message; }
         @Override public String parseRelational(final PapiCommandBehavior.PlayerRef first, final PapiCommandBehavior.PlayerRef second, final String message, final PapiCommandBehavior.ExecutionPolicy policy) { return message; }
-        @Override public void sendParsed(final PapiCommandBehavior.ParseMode mode, final String text) { }
+        @Override public void sendParsed(final PapiCommandBehavior.ParseMode mode, final String text) { parsedSends++; }
         @Override public void postDump(final String dump, final PapiCommandBehavior.Callback<String> callback) { }
         @Override public void registerFile(final String fileName, final PapiCommandBehavior.ExecutionPolicy policy, final PapiCommandBehavior.Callback<PapiCommandBehavior.Expansion> callback) { }
-        @Override public void clearCloudCache() { }
+        @Override public void clearCloudCache() { cloudClears++; }
         @Override public void refreshCloud() { }
         @Override public PapiCommandBehavior.CloudSnapshot cloudSnapshot() {
             final PapiCommandBehavior.CloudVersion version = new PapiCommandBehavior.CloudVersion("1", "notes", "url", true);
-            final PapiCommandBehavior.CloudExpansion expansion = new PapiCommandBehavior.CloudExpansion("Demo Cloud", "Author", "1", "today", false, false, Collections.<String>emptyList(), Collections.singletonList(version));
+            final PapiCommandBehavior.CloudExpansion expansion = new PapiCommandBehavior.CloudExpansion("Demo Cloud", "Author", "1", "today", 1L, "desc", "1", true, true, Collections.<String>emptyList(), Collections.singletonList(version));
             return new PapiCommandBehavior.CloudSnapshot(Collections.singletonList(expansion), Collections.singleton("Author"));
         }
         @Override public void broadcast(final String text) { }
         @Override public void dispatch(final String command) { }
+        @Override public void download(final PapiCommandBehavior.CloudExpansion expansion, final PapiCommandBehavior.CloudVersion version, final PapiCommandBehavior.Callback<PapiCommandBehavior.TransferResult> callback) { callback.complete(new PapiCommandBehavior.TransferResult("demo.jar"), null); }
+        @Override public void update(final PapiCommandBehavior.CloudExpansion expansion, final PapiCommandBehavior.CloudVersion version, final PapiCommandBehavior.Callback<PapiCommandBehavior.TransferResult> callback) { cloudUpdates++; callback.complete(new PapiCommandBehavior.TransferResult("demo.jar"), null); }
     }
 
     private static final class TestCommand extends Command {
