@@ -20,9 +20,10 @@
 
 package me.clip.placeholderapi.internal.core;
 
-import java.util.Locale;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
+import java.util.Locale;
 import java.util.function.BiFunction;
 
 public final class StringPlaceholderParser {
@@ -33,48 +34,44 @@ public final class StringPlaceholderParser {
     public static String replace(final String text, final char head, final char tail,
                                  final BiFunction<String, String, String> resolver) {
         if (text.indexOf(head) == -1) return text;
-        final StringBuilder result = new StringBuilder(text.length());
-        parse(text, head, tail, resolver, new SegmentSink<String>() {
-            @Override public void literal(final String value) { result.append(value); }
-            @Override public void value(final String value) { result.append(value); }
-        });
-        return result.toString();
+        return parse(text, head, tail, resolver, null);
     }
 
     /** Splits input using the exact token rules used by {@link #replace(String, char, char, BiFunction)}. */
     public static <T> List<Segment<T>> segments(final String text, final char head, final char tail,
                                                 final BiFunction<String, String, T> resolver) {
+        if (text.indexOf(head) == -1) return Collections.singletonList(Segment.literal(text));
         final List<Segment<T>> result = new ArrayList<>();
-        parse(text, head, tail, resolver, new SegmentSink<T>() {
-            @Override public void literal(final String value) { result.add(Segment.literal(value)); }
-            @Override public void value(final T value) { result.add(Segment.value(value)); }
-        });
-        if (result.isEmpty()) result.add(Segment.literal(text));
+        parse(text, head, tail, resolver, result);
         return result;
     }
 
-    private static <T> void parse(final String text, final char head, final char tail,
-                                  final BiFunction<String, String, T> resolver,
-                                  final SegmentSink<T> sink) {
+    private static <T> String parse(final String text, final char head, final char tail,
+                                    final BiFunction<String, String, T> resolver,
+                                    final List<Segment<T>> segments) {
+        final int length = text.length();
+        final StringBuilder output = segments == null
+                ? new StringBuilder(length + (length >> 3)) : null;
         int startPlaceholder = text.indexOf(head);
         if (startPlaceholder == -1) {
-            sink.literal(text);
-            return;
+            if (output != null) output.append(text);
+            else segments.add(Segment.literal(text));
+            return output == null ? null : output.toString();
         }
 
-        final int length = text.length();
-        final List<Segment<T>> result = new ArrayList<>();
         int cursor = 0;
 
         loop: do {
             if (startPlaceholder > cursor) {
-                sink.literal(text.substring(cursor, startPlaceholder));
+                if (output != null) output.append(text, cursor, startPlaceholder);
+                else segments.add(Segment.literal(text.substring(cursor, startPlaceholder)));
             }
 
             final int endPlaceholder = text.indexOf(tail, startPlaceholder + 1);
             if (endPlaceholder == -1) {
-                sink.literal(text.substring(startPlaceholder, length));
-                return;
+                if (output != null) output.append(text, startPlaceholder, length);
+                else segments.add(Segment.literal(text.substring(startPlaceholder, length)));
+                return output == null ? null : output.toString();
             }
 
             int underscoreIndex = -1;
@@ -82,7 +79,8 @@ public final class StringPlaceholderParser {
                 final char current = text.charAt(i);
 
                 if (current == ' ' && underscoreIndex == -1) {
-                    sink.literal(String.valueOf(head));
+                    if (output != null) output.append(text, startPlaceholder, startPlaceholder + 1);
+                    else segments.add(Segment.literal(text.substring(startPlaceholder, startPlaceholder + 1)));
                     cursor = startPlaceholder + 1;
                     startPlaceholder = text.indexOf(head, cursor);
                     if (startPlaceholder == -1) {
@@ -97,7 +95,8 @@ public final class StringPlaceholderParser {
             }
 
             if (underscoreIndex == -1) {
-                sink.literal(text.substring(startPlaceholder, endPlaceholder + 1));
+                if (output != null) output.append(text, startPlaceholder, endPlaceholder + 1);
+                else segments.add(Segment.literal(text.substring(startPlaceholder, endPlaceholder + 1)));
                 cursor = endPlaceholder + 1;
                 startPlaceholder = text.indexOf(head, cursor);
                 continue;
@@ -110,9 +109,11 @@ public final class StringPlaceholderParser {
             final T replacement = resolver.apply(identifier.toLowerCase(Locale.ROOT), parameters);
 
             if (replacement == null) {
-                sink.literal(head + identifier + '_' + parameters + tail);
+                if (output != null) output.append(text, startPlaceholder, endPlaceholder + 1);
+                else segments.add(Segment.literal(text.substring(startPlaceholder, endPlaceholder + 1)));
             } else {
-                sink.value(replacement);
+                if (output != null) output.append((String) replacement);
+                else segments.add(Segment.value(replacement));
             }
 
             cursor = endPlaceholder + 1;
@@ -120,13 +121,10 @@ public final class StringPlaceholderParser {
         } while (startPlaceholder != -1);
 
         if (cursor < length) {
-            sink.literal(text.substring(cursor, length));
+            if (output != null) output.append(text, cursor, length);
+            else segments.add(Segment.literal(text.substring(cursor, length)));
         }
-    }
-
-    private interface SegmentSink<T> {
-        void literal(String value);
-        void value(T value);
+        return output == null ? null : output.toString();
     }
 
     public static final class Segment<T> {

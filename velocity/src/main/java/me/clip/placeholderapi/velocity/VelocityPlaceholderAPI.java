@@ -83,8 +83,8 @@ public final class VelocityPlaceholderAPI {
     }
 
     /**
-     * Replaces textual percent tokens with native provider components when available. Text nodes and
-     * component-valued translation arguments and hover text are visited; click payloads remain untouched.
+     * Resolves percent tokens in text nodes, component-valued translation arguments, separators, hover text,
+     * and supported click/item payloads. Click and item payload strings use the legacy String callback.
      */
     public Component setPlaceholders(final Player player, final Component component) {
         Objects.requireNonNull(component, "component");
@@ -92,8 +92,8 @@ public final class VelocityPlaceholderAPI {
     }
 
     /**
-     * Replaces textual bracket tokens with native provider components when available. Text nodes and
-     * component-valued translation arguments and hover text are visited; click payloads remain untouched.
+     * Resolves bracket tokens in text nodes, component-valued translation arguments, separators, hover text,
+     * and supported click/item payloads. Click and item payload strings use the legacy String callback.
      */
     public Component setBracketPlaceholders(final Player player, final Component component) {
         Objects.requireNonNull(component, "component");

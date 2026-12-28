@@ -57,6 +57,7 @@ public class ComponentReplacer {
                                           final char head, final char tail,
                                           @NotNull final BiFunction<String, String, Component> textResolver) {
         return replaceOriginal(component, eventReplacer, null, null, text -> {
+            if (text.indexOf(head) == -1) return null;
             final List<StringPlaceholderParser.Segment<Component>> segments =
                     StringPlaceholderParser.segments(text, head, tail, textResolver);
             boolean resolved = false;

@@ -24,7 +24,10 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
+import java.util.Arrays;
+import java.util.List;
 import java.util.Locale;
+import java.util.function.BiFunction;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
@@ -126,5 +129,69 @@ final class StringPlaceholderParserTest {
     void nullTextRetainsExistingNullPointerBehavior() {
         assertThrows(NullPointerException.class, () -> StringPlaceholderParser.replace(
                 null, '%', '%', (identifier, parameters) -> "unused"));
+    }
+
+    @Test
+    void rangeScannerMatchesTheReleasedParserOnDelimiterAndMalformedInputs() {
+        final List<String> inputs = Arrays.asList(
+                "literal", "%", "%%", "%%%id_value%%", "%id_%", "%_value%", "%id%",
+                "%bad name_value% %id_value%", "%outer_%inner_value%", "{id_value}", "{{id_value}}",
+                "{bad name_value} {id_}",
+                "Welcome %player_name%, server=%server_name%, again=%player_name%");
+        for (final char[] delimiters : Arrays.asList(new char[]{'%', '%'}, new char[]{'{', '}'})) {
+            for (final String input : inputs) {
+                final BiFunction<String, String, String> resolver = (identifier, parameters) -> {
+                    if (identifier.isEmpty()) return "empty:" + parameters;
+                    return parameters.isEmpty() ? null : identifier.equals("id") ? parameters : null;
+                };
+                assertEquals(legacyReplace(input, delimiters[0], delimiters[1], resolver),
+                        StringPlaceholderParser.replace(input, delimiters[0], delimiters[1], resolver), input);
+            }
+        }
+    }
+
+    private static String legacyReplace(final String text, final char head, final char tail,
+                                        final BiFunction<String, String, String> resolver) {
+        int startPlaceholder = text.indexOf(head);
+        if (startPlaceholder == -1) return text;
+        final int length = text.length();
+        final StringBuilder builder = new StringBuilder(length + (length >> 3));
+        int cursor = 0;
+        loop: do {
+            if (startPlaceholder > cursor) builder.append(text, cursor, startPlaceholder);
+            final int endPlaceholder = text.indexOf(tail, startPlaceholder + 1);
+            if (endPlaceholder == -1) {
+                builder.append(text, startPlaceholder, length);
+                return builder.toString();
+            }
+            int underscoreIndex = -1;
+            for (int i = startPlaceholder + 1; i < endPlaceholder; i++) {
+                final char current = text.charAt(i);
+                if (current == ' ' && underscoreIndex == -1) {
+                    builder.append(head);
+                    cursor = startPlaceholder + 1;
+                    startPlaceholder = text.indexOf(head, cursor);
+                    if (startPlaceholder == -1) break loop;
+                    continue loop;
+                }
+                if (current == '_' && underscoreIndex == -1) underscoreIndex = i;
+            }
+            if (underscoreIndex == -1) {
+                builder.append(text, startPlaceholder, endPlaceholder + 1);
+                cursor = endPlaceholder + 1;
+                startPlaceholder = text.indexOf(head, cursor);
+                continue;
+            }
+            final String identifier = text.substring(startPlaceholder + 1, underscoreIndex);
+            final String parameters = underscoreIndex + 1 < endPlaceholder
+                    ? text.substring(underscoreIndex + 1, endPlaceholder) : "";
+            final String replacement = resolver.apply(identifier.toLowerCase(Locale.ROOT), parameters);
+            if (replacement == null) builder.append(head).append(identifier).append('_').append(parameters).append(tail);
+            else builder.append(replacement);
+            cursor = endPlaceholder + 1;
+            startPlaceholder = text.indexOf(head, cursor);
+        } while (startPlaceholder != -1);
+        if (cursor < length) builder.append(text, cursor, length);
+        return builder.toString();
     }
 }
