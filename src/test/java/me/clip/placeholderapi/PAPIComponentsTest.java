@@ -1,0 +1,298 @@
+package me.clip.placeholderapi;
+
+import me.clip.placeholderapi.expansion.ComponentPlaceholderProvider;
+import me.clip.placeholderapi.expansion.PlaceholderExpansion;
+import me.clip.placeholderapi.replacer.ComponentReplacer;
+import me.clip.placeholderapi.replacer.ExactReplacer;
+import net.kyori.adventure.key.Key;
+import net.kyori.adventure.text.BlockNBTComponent;
+import net.kyori.adventure.text.Component;
+import net.kyori.adventure.text.SelectorComponent;
+import net.kyori.adventure.text.TranslationArgument;
+import net.kyori.adventure.text.event.ClickEvent;
+import net.kyori.adventure.text.event.HoverEvent;
+import net.kyori.adventure.text.format.NamedTextColor;
+import org.bukkit.OfflinePlayer;
+import org.junit.jupiter.api.Test;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.regex.Pattern;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+class PAPIComponentsTest {
+    private static final Pattern PERCENT = Pattern.compile("[%]([^%]+)[%]");
+    private static final Pattern BRACKET = Pattern.compile("[{]([^{}]+)[}]");
+
+    @Test
+    void nativeProviderReplacesOnlyMatchedTextAndPreservesAdventureData() {
+        final List<String> receivedParams = new ArrayList<>();
+        final Component output = Component.text("<icon>").color(NamedTextColor.AQUA)
+                .clickEvent(ClickEvent.runCommand("/native"));
+        final NativeExpansion expansion = new NativeExpansion() {
+            @Override
+            public Component onComponentRequest(final OfflinePlayer player, final String params) {
+                receivedParams.add(params);
+                return output;
+            }
+        };
+
+        final Component nbt = Component.blockNBT("CustomName", BlockNBTComponent.Pos.fromString("0 0 0"));
+        final Component selector = Component.selector("@a")
+                .separator(Component.text("%native_separator%"));
+        final Component template = Component.text("Before %native_icon_name% after")
+                .color(NamedTextColor.GOLD)
+                .font(Key.key("test", "font"))
+                .insertion("inserted")
+                .clickEvent(ClickEvent.runCommand("/keep %native_icon_name%"))
+                .hoverEvent(HoverEvent.showText(Component.text("hover text")))
+                .append(Component.translatable("test.key")
+                        .arguments(TranslationArgument.numeric(7),
+                                TranslationArgument.component(Component.text("%native_icon_label%")))
+                        .fallback("test fallback"))
+                .append(nbt)
+                .append(selector);
+
+        final Component result = replace(template, PERCENT, new ExactReplacer('%', '%'), expansion);
+
+        assertEquals(java.util.Arrays.asList("icon_name", "icon_label"), receivedParams);
+        assertEquals(NamedTextColor.GOLD, result.color());
+        assertEquals(Key.key("test", "font"), result.font());
+        assertEquals("inserted", result.insertion());
+        assertEquals(ClickEvent.runCommand("/keep %native_icon_name%"), result.clickEvent());
+        assertEquals(template.hoverEvent(), result.hoverEvent());
+        assertEquals("Before <icon> after", textContent(result));
+
+        final Component translated = result.children().stream()
+                .filter(child -> child instanceof net.kyori.adventure.text.TranslatableComponent)
+                .findFirst().orElseThrow(AssertionError::new);
+        assertTrue(translated instanceof net.kyori.adventure.text.TranslatableComponent);
+        assertEquals("test fallback", ((net.kyori.adventure.text.TranslatableComponent) translated).fallback());
+        final net.kyori.adventure.text.TranslatableComponent translatable =
+                (net.kyori.adventure.text.TranslatableComponent) translated;
+        assertEquals(7, translatable.arguments().get(0).asTranslationArgument().value());
+        assertEquals("<icon>", ((net.kyori.adventure.text.TextComponent)
+                translatable.arguments().get(1).asComponent()).content());
+        assertTrue(result.children().contains(nbt));
+        final SelectorComponent resultSelector = (SelectorComponent) result.children().stream()
+                .filter(child -> child instanceof SelectorComponent)
+                .findFirst().orElseThrow(AssertionError::new);
+        assertEquals(selector, resultSelector);
+        assertEquals(output.clickEvent(), findText(result, "<icon>").clickEvent());
+    }
+
+    @Test
+    void nullNativeResultLeavesTokenAndLegacyStringExpansionStillWorks() {
+        final NativeExpansion unresolved = new NativeExpansion() {
+            @Override
+            public Component onComponentRequest(final OfflinePlayer player, final String params) {
+                return null;
+            }
+        };
+        final Component result = replace(Component.text("%native_missing%"), PERCENT,
+                new ExactReplacer('%', '%'), unresolved);
+        assertEquals("%native_missing%", ((net.kyori.adventure.text.TextComponent) result).content());
+
+        final LegacyExpansion legacyOnly = new LegacyExpansion() {
+            @Override
+            public String onRequest(final OfflinePlayer player, final String params) {
+                return "legacy:" + params;
+            }
+        };
+        final Component legacyResult = replace(Component.text("%legacy_old_api%"), PERCENT,
+                new ExactReplacer('%', '%'), legacyOnly);
+        assertEquals("legacy:old_api", ((net.kyori.adventure.text.TextComponent) legacyResult).content());
+    }
+
+    @Test
+    void nativeAndLegacyProvidersCanShareOneTemplate() {
+        final NativeExpansion nativeExpansion = new NativeExpansion();
+        final LegacyExpansion legacyExpansion = new LegacyExpansion() {
+            @Override
+            public String getIdentifier() {
+                return "legacy";
+            }
+
+            @Override
+            public String onRequest(final OfflinePlayer player, final String params) {
+                return "legacy:" + params;
+            }
+        };
+
+        final Component result = PAPIComponents.replaceComponents(null,
+                Component.text("%native_icon% / %legacy_name%"), PERCENT,
+                new ExactReplacer('%', '%'), null,
+                identifier -> "native".equalsIgnoreCase(identifier) ? nativeExpansion
+                        : "legacy".equalsIgnoreCase(identifier) ? legacyExpansion : null);
+
+        assertEquals("component / legacy:name", textContent(result));
+    }
+
+    @Test
+    void explicitDeserializerComponentsAreInsertedWithoutFlattening() {
+        final LegacyExpansion expansion = new LegacyExpansion() {
+            @Override
+            public String onRequest(final OfflinePlayer player, final String params) {
+                return params;
+            }
+        };
+        final Component result = PAPIComponents.replaceComponents(null,
+                Component.text("prefix %legacy_value% suffix"), PERCENT,
+                new ExactReplacer('%', '%'), value -> Component.text(value)
+                        .clickEvent(ClickEvent.runCommand("/decoded")),
+                identifier -> expansion.getIdentifier().equalsIgnoreCase(identifier) ? expansion : null);
+
+        assertEquals("prefix value suffix", textContent(result));
+        assertEquals(ClickEvent.runCommand("/decoded"), findText(result, "value").clickEvent());
+    }
+
+    @Test
+    void bracketSyntaxPassesTheSameParamsAndDoesNotReparseNativeOutput() {
+        final NativeExpansion expansion = new NativeExpansion() {
+            @Override
+            public Component onComponentRequest(final OfflinePlayer player, final String params) {
+                return Component.text("%native_nested% " + params);
+            }
+        };
+
+        final Component result = replace(Component.text("{native_two_words}"), BRACKET,
+                new ExactReplacer('{', '}'), expansion);
+
+        assertEquals("%native_nested% two_words", ((net.kyori.adventure.text.TextComponent) result).content());
+    }
+
+    @Test
+    void providerCanReenterComponentResolution() {
+        final int[] calls = {0};
+        final NativeExpansion expansion = new NativeExpansion() {
+            @Override
+            public Component onComponentRequest(final OfflinePlayer player, final String params) {
+                calls[0]++;
+                if ("outer".equals(params)) {
+                    return replace(Component.text("%native_inner%"), PERCENT,
+                            new ExactReplacer('%', '%'), this);
+                }
+                return Component.text("inner");
+            }
+        };
+
+        final Component result = replace(Component.text("%native_outer%"), PERCENT,
+                new ExactReplacer('%', '%'), expansion);
+
+        assertEquals("inner", ((net.kyori.adventure.text.TextComponent) result).content());
+        assertEquals(2, calls[0]);
+    }
+
+    @Test
+    void legacyComponentReplacerRetainsNonTextData() {
+        final Component nbt = Component.blockNBT("CustomName", BlockNBTComponent.Pos.fromString("0 0 0"));
+        final Component template = Component.text("value %test_key%")
+                .clickEvent(ClickEvent.runCommand("/keep %test_key%"))
+                .hoverEvent(HoverEvent.showText(Component.text("hover %test_key%")))
+                .append(nbt);
+
+        final Component result = ComponentReplacer.replace(template,
+                text -> text.replace("%test_key%", "changed"), null);
+
+        assertEquals("value changed", textContent(result));
+        assertEquals(ClickEvent.runCommand("/keep %test_key%"), result.clickEvent());
+        assertTrue(result.children().contains(nbt));
+    }
+
+    @Test
+    void noMatchKeepsTheOriginalComponentAndCanBeCalledConcurrently() throws Exception {
+        final Component unchanged = Component.text("literal").color(NamedTextColor.GREEN);
+        assertSame(unchanged, replace(unchanged, PERCENT, new ExactReplacer('%', '%'), new NativeExpansion()));
+
+        final ExecutorService executor = Executors.newFixedThreadPool(8);
+        try {
+            final List<Future<Boolean>> results = new ArrayList<>();
+            for (int i = 0; i < 32; i++) {
+                results.add(executor.submit(() -> {
+                    final Component value = replace(Component.text("%native_value%"), PERCENT,
+                            new ExactReplacer('%', '%'), new NativeExpansion());
+                    return "component".equals(((net.kyori.adventure.text.TextComponent) value).content());
+                }));
+            }
+            for (Future<Boolean> result : results) {
+                assertTrue(result.get());
+            }
+        } finally {
+            executor.shutdownNow();
+        }
+    }
+
+    private static Component replace(final Component input, final Pattern pattern,
+                                     final ExactReplacer replacer, final PlaceholderExpansion expansion) {
+        return PAPIComponents.replaceComponents(null, input, pattern, replacer, null,
+                identifier -> expansion.getIdentifier().equalsIgnoreCase(identifier) ? expansion : null);
+    }
+
+    private static String textContent(final Component component) {
+        final StringBuilder content = new StringBuilder();
+        if (component instanceof net.kyori.adventure.text.TextComponent) {
+            content.append(((net.kyori.adventure.text.TextComponent) component).content());
+        }
+        component.children().forEach(child -> content.append(textContent(child)));
+        return content.toString();
+    }
+
+    private static Component findText(final Component component, final String content) {
+        if (component instanceof net.kyori.adventure.text.TextComponent
+                && content.equals(((net.kyori.adventure.text.TextComponent) component).content())) {
+            return component;
+        }
+        for (Component child : component.children()) {
+            final Component found = findText(child, content);
+            if (found != null) {
+                return found;
+            }
+        }
+        return null;
+    }
+
+    private static class NativeExpansion extends PlaceholderExpansion implements ComponentPlaceholderProvider {
+        @Override
+        public String getIdentifier() {
+            return "native";
+        }
+
+        @Override
+        public String getAuthor() {
+            return "test";
+        }
+
+        @Override
+        public String getVersion() {
+            return "1";
+        }
+
+        @Override
+        public Component onComponentRequest(final OfflinePlayer player, final String params) {
+            return Component.text("component");
+        }
+    }
+
+    private static class LegacyExpansion extends PlaceholderExpansion {
+        @Override
+        public String getIdentifier() {
+            return "legacy";
+        }
+
+        @Override
+        public String getAuthor() {
+            return "test";
+        }
+
+        @Override
+        public String getVersion() {
+            return "1";
+        }
+    }
+}

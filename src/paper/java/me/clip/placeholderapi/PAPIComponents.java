@@ -20,10 +20,10 @@
 
 package me.clip.placeholderapi;
 
-import me.clip.placeholderapi.replacer.ComponentReplacer;
+import me.clip.placeholderapi.expansion.ComponentPlaceholderProvider;
+import me.clip.placeholderapi.expansion.PlaceholderExpansion;
 import me.clip.placeholderapi.replacer.ExactReplacer;
 import me.clip.placeholderapi.replacer.RelationalExactReplacer;
-import me.clip.placeholderapi.replacer.Replacer;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.ComponentLike;
 import org.bukkit.OfflinePlayer;
@@ -33,13 +33,15 @@ import org.jetbrains.annotations.Nullable;
 
 import java.util.List;
 import java.util.function.Function;
+import java.util.regex.MatchResult;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 import static me.clip.placeholderapi.PlaceholderAPI.RELATIONAL_PLACEHOLDER_PATTERN;
 
 public final class PAPIComponents {
-    private static final Replacer PERCENT_EXACT_REPLACER = new ExactReplacer('%', '%');
-    private static final Replacer BRACKET_EXACT_REPLACER = new ExactReplacer('{', '}');
+    private static final ExactReplacer PERCENT_EXACT_REPLACER = new ExactReplacer('%', '%');
+    private static final ExactReplacer BRACKET_EXACT_REPLACER = new ExactReplacer('{', '}');
     private static final RelationalExactReplacer RELATIONAL_EXACT_REPLACER = new RelationalExactReplacer();
 
     /**
@@ -66,14 +68,8 @@ public final class PAPIComponents {
      */
     @NotNull
     public static Component setPlaceholders(final OfflinePlayer player, @NotNull final Component component, @Nullable Function<String, ComponentLike> deserializer) {
-        if (PlaceholderAPIPlugin.getInstance().getPlaceholderAPIConfig().useAdventureProvidedReplacer()) {
-            return component.replaceText(config -> config.match(PlaceholderAPI.PLACEHOLDER_PATTERN).replacement((result, builder) -> {
-                String parsed = PERCENT_EXACT_REPLACER.apply(result.group(), player, PlaceholderAPIPlugin.getInstance().getLocalExpansionManager()::getExpansion);
-                return deserializer == null ? builder.content(parsed) : deserializer.apply(parsed);
-            }));
-        }
-
-        return ComponentReplacer.replace(component, str -> PlaceholderAPI.setPlaceholders(player, str), deserializer == null ? null : s -> deserializer.apply(s).asComponent());
+        return replaceComponents(player, component, PlaceholderAPI.PLACEHOLDER_PATTERN,
+                PERCENT_EXACT_REPLACER, deserializer, true);
     }
 
     /**
@@ -181,12 +177,68 @@ public final class PAPIComponents {
      */
     @NotNull
     public static Component setBracketPlaceholders(final OfflinePlayer player, @NotNull final Component component, @Nullable Function<String, ComponentLike> deserializer) {
-        if (PlaceholderAPIPlugin.getInstance().getPlaceholderAPIConfig().useAdventureReplacer()) {
-            return component.replaceText(config -> config.match(PlaceholderAPI.BRACKET_PLACEHOLDER_PATTERN).replacement((result, builder) ->
-                    builder.content(BRACKET_EXACT_REPLACER.apply(result.group(), player, PlaceholderAPIPlugin.getInstance().getLocalExpansionManager()::getExpansion))));
+        return replaceComponents(player, component, PlaceholderAPI.BRACKET_PLACEHOLDER_PATTERN,
+                BRACKET_EXACT_REPLACER, deserializer, false);
+    }
+
+    private static Component replaceComponents(final OfflinePlayer player, final Component component,
+                                                final Pattern pattern, final ExactReplacer exactReplacer,
+                                                final Function<String, ComponentLike> deserializer,
+                                                final boolean percentPlaceholders) {
+        final PlaceholderAPIPlugin plugin = PlaceholderAPIPlugin.getInstance();
+        final Function<String, PlaceholderExpansion> lookup = plugin.getLocalExpansionManager()::getExpansion;
+        final boolean useAdventureReplacer = percentPlaceholders
+                ? plugin.getPlaceholderAPIConfig().useAdventureProvidedReplacer()
+                : plugin.getPlaceholderAPIConfig().useAdventureReplacer();
+        final Function<String, String> stringResolver = useAdventureReplacer
+                ? token -> exactReplacer.apply(token, player, lookup)
+                : token -> percentPlaceholders
+                        ? PlaceholderAPI.setPlaceholders(player, token)
+                        : PlaceholderAPI.setBracketPlaceholders(player, token);
+        return replaceComponents(player, component, pattern, exactReplacer, deserializer, lookup,
+                stringResolver);
+    }
+
+    static Component replaceComponents(final OfflinePlayer player, final Component component,
+                                       final Pattern pattern, final ExactReplacer exactReplacer,
+                                       final Function<String, ComponentLike> deserializer,
+                                       final Function<String, PlaceholderExpansion> lookup) {
+        return replaceComponents(player, component, pattern, exactReplacer, deserializer, lookup,
+                token -> exactReplacer.apply(token, player, lookup));
+    }
+
+    private static Component replaceComponents(final OfflinePlayer player, final Component component,
+                                               final Pattern pattern, final ExactReplacer exactReplacer,
+                                               final Function<String, ComponentLike> deserializer,
+                                               final Function<String, PlaceholderExpansion> lookup,
+                                               final Function<String, String> stringResolver) {
+        return component.replaceText(config -> config.match(pattern)
+                .replacement((match, builder) -> resolveComponent(player, match, exactReplacer,
+                        deserializer, lookup, stringResolver)));
+    }
+
+    private static ComponentLike resolveComponent(final OfflinePlayer player, final MatchResult match,
+                                                   final ExactReplacer exactReplacer,
+                                                   final Function<String, ComponentLike> deserializer,
+                                                   final Function<String, PlaceholderExpansion> lookup,
+                                                   final Function<String, String> stringResolver) {
+        final String token = match.group();
+        final String content = token.substring(1, token.length() - 1);
+        final String[] parts = content.split("_");
+        final String identifier = parts.length == 0 ? content : parts[0];
+        final PlaceholderExpansion expansion = lookup.apply(identifier);
+
+        if (expansion instanceof ComponentPlaceholderProvider) {
+            final int separator = content.indexOf('_');
+            final String params = content.endsWith("_") ? ""
+                    : content.substring(separator + 1);
+            final Component nativeResult = ((ComponentPlaceholderProvider) expansion)
+                    .onComponentRequest(player, params);
+            return nativeResult == null ? Component.text(token) : nativeResult;
         }
 
-        return ComponentReplacer.replace(component, str -> PlaceholderAPI.setBracketPlaceholders(player, str), deserializer == null ? null : s -> deserializer.apply(s).asComponent());
+        final String parsed = stringResolver.apply(token);
+        return deserializer == null ? Component.text(parsed) : deserializer.apply(parsed);
     }
 
     /**

@@ -21,6 +21,11 @@ val paper by sourceSets.creating {
     runtimeClasspath += output + compileClasspath
 }
 
+sourceSets.test {
+    compileClasspath += paper.output + paper.compileClasspath
+    runtimeClasspath += paper.output + paper.runtimeClasspath
+}
+
 repositories {
     maven("https://oss.sonatype.org/content/repositories/snapshots/")
 
@@ -121,6 +126,10 @@ tasks {
     withType<JavaCompile> {
         options.encoding = "UTF-8"
         options.release = 8
+    }
+
+    named<JavaCompile>("compileTestJava") {
+        dependsOn("compilePaper")
     }
 
     withType<ShadowJar> {
