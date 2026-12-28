@@ -28,12 +28,14 @@ import java.util.stream.Stream;
 import at.helpch.placeholderapi.PlaceholderAPI;
 import at.helpch.placeholderapi.PlaceholderAPIPlugin;
 import at.helpch.placeholderapi.commands.PlaceholderCommand;
+import at.helpch.placeholderapi.commands.HytaleCommandBehavior;
 import at.helpch.placeholderapi.expansion.PlaceholderExpansion;
 import com.hypixel.hytale.component.Ref;
 import com.hypixel.hytale.component.Store;
 import com.hypixel.hytale.server.core.Message;
 import com.hypixel.hytale.server.core.NameMatching;
 import com.hypixel.hytale.server.core.command.system.CommandSender;
+import me.clip.placeholderapi.internal.command.PapiCommandBehavior;
 import com.hypixel.hytale.server.core.entity.Entity;
 import com.hypixel.hytale.server.core.entity.entities.Player;
 import com.hypixel.hytale.server.core.universe.PlayerRef;
@@ -84,7 +86,8 @@ public final class CommandParse extends PlaceholderCommand {
             world = Universe.get().getDefaultWorld();
         }
 
-        if (world != null) {
+        if (world != null && HytaleCommandBehavior.capabilities(sender).parsePolicy()
+                == PapiCommandBehavior.ExecutionPolicy.SENDER_EXECUTOR) {
             world.execute(logic);
         } else {
             logic.run();

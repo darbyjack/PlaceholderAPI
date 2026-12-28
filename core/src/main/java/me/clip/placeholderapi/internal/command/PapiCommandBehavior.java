@@ -280,16 +280,30 @@ public final class PapiCommandBehavior {
         final List<String> args = arguments == null ? Collections.<String>emptyList() : arguments;
         if (capabilities == null || operations == null) throw new NullPointerException("capabilities and operations");
         if ("ecloud".equals(command)) {
-            if (!capabilities.allowed(PlaceholderCommandCatalogs.root(), "ecloud")) return result(Code.DENIED, command, null, null);
-            if (!usedAlias.isEmpty() && PlaceholderCommandCatalogs.ecloud().find(usedAlias) == null)
-                return result(Code.UNKNOWN_COMMAND, "ecloud " + usedAlias, null, null);
-            if (!usedAlias.isEmpty() && !capabilities.allowed(PlaceholderCommandCatalogs.ecloud(), usedAlias))
-                return result(Code.DENIED, "ecloud " + usedAlias, null, null);
+            final Outcome validation = validateCloud(usedAlias, capabilities);
+            if (validation != null) return validation;
             return executeCloud(usedAlias, args, capabilities, operations, transfer, callback);
         }
         if (!localCommand(command)) return result(Code.UNKNOWN_COMMAND, command, null, null);
         if (!capabilities.allowed(PlaceholderCommandCatalogs.root(), usedAlias)) return result(Code.DENIED, command, null, null);
         return executeLocal(command, usedAlias, args, capabilities, operations, callback);
+    }
+
+    /** Shared eCloud routing and availability checks for adapters with native command renderers. */
+    public static Outcome validateCloud(final String child, final Capabilities capabilities) {
+        if (capabilities == null) throw new NullPointerException("capabilities");
+        final String normalizedChild = normalize(child);
+        if (!capabilities.allowed(PlaceholderCommandCatalogs.root(), "ecloud"))
+            return result(Code.DENIED, "ecloud", null, null);
+        if (!normalizedChild.isEmpty() && PlaceholderCommandCatalogs.ecloud().find(normalizedChild) == null)
+            return result(Code.UNKNOWN_COMMAND, "ecloud " + normalizedChild, null, null);
+        if (!normalizedChild.isEmpty() && !capabilities.allowed(PlaceholderCommandCatalogs.ecloud(), normalizedChild))
+            return result(Code.DENIED, "ecloud " + normalizedChild, null, null);
+        if (normalizedChild.isEmpty()) return result(Code.HELP, "ecloud", null, cloudHelp());
+        if (!capabilities.isCloudEnabled()) return result(Code.CLOUD_DISABLED, normalizedChild, null, null);
+        if (!"refresh".equals(normalizedChild) && !capabilities.hasCloudData())
+            return result(Code.CLOUD_DATA_UNAVAILABLE, normalizedChild, null, null);
+        return null;
     }
 
     private static Outcome executeLocal(final String command, final String alias, final List<String> args,
@@ -370,8 +384,6 @@ public final class PapiCommandBehavior {
                                         final Operations ops, final CloudTransfer transfer,
                                         final OutcomeCallback callback) {
         if (child.isEmpty()) return result(Code.HELP, "ecloud", null, cloudHelp());
-        if (!cap.isCloudEnabled()) return result(Code.CLOUD_DISABLED, child, null, null);
-        if (!"refresh".equals(child) && !cap.hasCloudData()) return result(Code.CLOUD_DATA_UNAVAILABLE, child, null, null);
         if ("clear".equals(child)) { ops.clearCloudCache(); return result(Code.OK, child, null, null); }
         if ("refresh".equals(child)) { ops.refreshCloud(); return result(Code.OK, child, null, null); }
         final CloudSnapshot snapshot = ops.cloudSnapshot();

@@ -34,6 +34,8 @@ import org.jetbrains.annotations.Unmodifiable;
 
 public final class CommandECloudDownload extends PlaceholderCommand {
 
+    public static boolean transfersAvailable() { return false; }
+
     public CommandECloudDownload() {
         super("download");
         setPermissions("placeholderapi.ecloud.*", "placeholderapi.ecloud.download");

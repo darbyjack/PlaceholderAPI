@@ -30,7 +30,11 @@ import com.hypixel.hytale.server.core.command.system.CommandContext;
 import com.hypixel.hytale.server.core.command.system.CommandSender;
 import com.hypixel.hytale.server.core.console.ConsoleSender;
 import at.helpch.placeholderapi.commands.impl.local.CommandReload;
+import at.helpch.placeholderapi.commands.impl.cloud.CommandECloud;
+import me.clip.placeholderapi.internal.command.PapiCommandBehavior;
+import me.clip.placeholderapi.internal.command.CommandCatalog;
 import java.lang.reflect.Proxy;
+import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
@@ -91,6 +95,49 @@ final class PlaceholderCommandRouterTest {
 
         router.execute(new CommandContext(router, player, "placeholderapi missing")).join();
         assertEquals("Unknown command missing", messageText(sentMessage.get()));
+    }
+
+    @Test
+    void routesEcloudThroughSharedPermissionAndHelpPolicies() {
+        AtomicReference<Message> sentMessage = new AtomicReference<>();
+        CommandSender player = (CommandSender) Proxy.newProxyInstance(
+                CommandSender.class.getClassLoader(), new Class<?>[]{CommandSender.class},
+                (proxy, method, arguments) -> switch (method.getName()) {
+                    case "sendMessage" -> { sentMessage.set((Message) arguments[0]); yield null; }
+                    case "hasPermission" -> false;
+                    case "getUsername" -> "test-player";
+                    case "toString" -> "test-player";
+                    default -> null;
+                });
+
+        CommandECloud ecloud = new CommandECloud();
+        ecloud.evaluate(null, player, "ecloud", List.of("status"));
+        assertEquals("You do not have permission to do this!", messageText(sentMessage.get()));
+
+        ecloud.evaluate(null, player, "ecloud", List.of("missing"));
+        assertEquals("Unknown command ecloud missing", messageText(sentMessage.get()));
+
+        ecloud.evaluate(null, player, "ecloud", List.of());
+        assertTrue(messageText(sentMessage.get()).contains("eCloud Help Menu"));
+        assertEquals(PapiCommandBehavior.ExecutionPolicy.SENDER_EXECUTOR,
+                HytaleCommandBehavior.capabilities(player).parsePolicy());
+        assertTrue(HytaleCommandBehavior.capabilities(player).isTransferAvailable());
+        assertFalse(HytaleCommandBehavior.capabilities(player).isCompletionAvailable());
+    }
+
+    @Test
+    void sharedCompletionUsesParserelAliasWhileNativeCompletionRemainsDisabled() {
+        PapiCommandBehavior.Operations operations = (PapiCommandBehavior.Operations) Proxy.newProxyInstance(
+                PapiCommandBehavior.Operations.class.getClassLoader(),
+                new Class<?>[]{PapiCommandBehavior.Operations.class},
+                (proxy, method, arguments) -> method.getName().equals("onlinePlayerNames")
+                        ? List.of("Alex", "Sam") : null);
+        PapiCommandBehavior.Capabilities sharedCompletion = new PapiCommandBehavior.Capabilities(
+                CommandCatalog.Profile.HYTALE, true, false, false, true, true, permission -> true, null);
+
+        assertEquals(List.of("Sam"), PapiCommandBehavior.complete("parse", "parserel",
+                List.of("Alex", "S"), sharedCompletion, operations));
+        assertFalse(HytaleCommandBehavior.capabilities(ConsoleSender.INSTANCE).isCompletionAvailable());
     }
 
     private static String messageText(final Message message) {
