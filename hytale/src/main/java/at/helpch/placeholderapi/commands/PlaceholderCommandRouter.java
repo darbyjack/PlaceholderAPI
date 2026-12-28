@@ -46,6 +46,10 @@ public final class PlaceholderCommandRouter extends AbstractCommand {
         return "papi";
     }
 
+    protected boolean canGeneratePermission() {
+        return false;
+    }
+
     public PlaceholderCommandRouter(@NotNull final PlaceholderAPIPlugin plugin) {
         this(plugin, sender -> new HytaleCommandAdapter(plugin, sender));
     }
