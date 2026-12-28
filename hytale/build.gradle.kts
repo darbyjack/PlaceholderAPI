@@ -119,6 +119,7 @@ tasks.named<ShadowJar>("shadowJar") {
     from(coreOutput)
     configurations.set(setOf(project.configurations.getByName("runtimeClasspath")))
     relocate("me.clip.placeholderapi.internal.core", "at.helpch.placeholderapi.internal.core")
+    relocate("me.clip.placeholderapi.internal.command", "at.helpch.placeholderapi.internal.command")
     relocate("org.yaml.snakeyaml", "at.helpch.placeholderapi.libs.yaml")
     exclude("META-INF/versions/**")
 }
@@ -132,6 +133,7 @@ val curseforgeJar by tasks.registering(ShadowJar::class) {
     from(coreOutput)
     configurations.set(setOf(project.configurations.getByName(curseforge.runtimeClasspathConfigurationName)))
     relocate("me.clip.placeholderapi.internal.core", "at.helpch.placeholderapi.internal.core")
+    relocate("me.clip.placeholderapi.internal.command", "at.helpch.placeholderapi.internal.command")
     relocate("org.yaml.snakeyaml", "at.helpch.placeholderapi.libs.yaml")
     exclude("META-INF/versions/**")
 }
