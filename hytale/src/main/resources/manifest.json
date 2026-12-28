@@ -1,0 +1,14 @@
+{
+  "Group": "HelpChat",
+  "Name": "PlaceholderAPI",
+  "Version": "${version}",
+  "Description": "An awesome placeholder provider",
+  "Authors": [{"Name": "HelpChat"}],
+  "Website": "https://placeholderapi.com",
+  "ServerVersion": "${serverVersion}",
+  "Dependencies": {},
+  "OptionalDependencies": {},
+  "DisabledByDefault": false,
+  "Main": "at.helpch.placeholderapi.PlaceholderAPIPlugin",
+  "IncludesAssetPack": false
+}

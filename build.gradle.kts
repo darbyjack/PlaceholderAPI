@@ -33,6 +33,7 @@ repositories {
 }
 
 dependencies {
+    implementation(project(":core"))
     implementation("org.bstats:bstats-bukkit:3.1.0")
     implementation("net.kyori:adventure-platform-bukkit:4.4.1")
 
@@ -81,16 +82,19 @@ tasks {
 
     val plainJar by registering(Jar::class) {
         dependsOn("compilePaper")
+        dependsOn(":core:jar")
 
         archiveClassifier.set("plain")
         from(sourceSets.main.get().output)
         from(paper.output)
+        from(project(":core").tasks.named<Jar>("jar").map { zipTree(it.archiveFile) })
     }
 
     val combinedSourcesJar by registering(Jar::class) {
         archiveClassifier.set("sources")
         from(sourceSets.main.get().allSource)
         from(paper.allSource)
+        from(project(":core").file("src/main/java"))
 
         duplicatesStrategy = DuplicatesStrategy.EXCLUDE
     }
