@@ -81,6 +81,7 @@ class PAPIComponentsTest {
         assertEquals("Before <icon>%native_child% after", textContent(result));
         assertEquals(output.children(), findText(result, "<icon>").children());
         assertEquals(output.hoverEvent(), findText(result, "<icon>").hoverEvent());
+        assertEquals(NamedTextColor.AQUA, findText(result, "<icon>").color());
 
         final Component translated = result.children().stream()
                 .filter(child -> child instanceof net.kyori.adventure.text.TranslatableComponent)
