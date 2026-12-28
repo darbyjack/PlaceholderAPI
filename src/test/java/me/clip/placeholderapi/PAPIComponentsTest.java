@@ -5,6 +5,7 @@ import me.clip.placeholderapi.expansion.PlaceholderExpansion;
 import me.clip.placeholderapi.replacer.ComponentReplacer;
 import me.clip.placeholderapi.replacer.ExactReplacer;
 import net.kyori.adventure.key.Key;
+import net.kyori.adventure.nbt.api.BinaryTagHolder;
 import net.kyori.adventure.text.BlockNBTComponent;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.SelectorComponent;
@@ -21,6 +22,9 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.regex.Pattern;
+import java.util.UUID;
+import java.util.HashMap;
+import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
@@ -83,7 +87,7 @@ class PAPIComponentsTest {
         final SelectorComponent resultSelector = (SelectorComponent) result.children().stream()
                 .filter(child -> child instanceof SelectorComponent)
                 .findFirst().orElseThrow(AssertionError::new);
-        assertEquals(selector, resultSelector);
+        assertEquals("%native_separator%", textContent(resultSelector.separator()));
         assertEquals(output.clickEvent(), findText(result, "<icon>").clickEvent());
     }
 
@@ -201,8 +205,111 @@ class PAPIComponentsTest {
                 text -> text.replace("%test_key%", "changed"), null);
 
         assertEquals("value changed", textContent(result));
-        assertEquals(ClickEvent.runCommand("/keep %test_key%"), result.clickEvent());
+        assertEquals(ClickEvent.runCommand("/keep changed"), result.clickEvent());
         assertTrue(result.children().contains(nbt));
+    }
+
+    @Test
+    void legacyStringResolverStillReplacesSupportedClickAndItemPayloads() {
+        final java.util.function.Function<String, String> resolver = value -> value.replace("%key%", "resolved");
+        final List<ClickEvent> clicks = java.util.Arrays.asList(
+                ClickEvent.openUrl("https://example.test/%key%"),
+                ClickEvent.openFile("/tmp/%key%"),
+                ClickEvent.runCommand("/say %key%"),
+                ClickEvent.suggestCommand("/msg %key%"),
+                ClickEvent.copyToClipboard("%key%"),
+                ClickEvent.changePage(4));
+        final List<ClickEvent> expected = java.util.Arrays.asList(
+                ClickEvent.openUrl("https://example.test/resolved"),
+                ClickEvent.openFile("/tmp/resolved"),
+                ClickEvent.runCommand("/say resolved"),
+                ClickEvent.suggestCommand("/msg resolved"),
+                ClickEvent.copyToClipboard("resolved"),
+                ClickEvent.changePage(4));
+        final Map<Key, net.kyori.adventure.text.event.DataComponentValue> data = new HashMap<>();
+        data.put(Key.key("minecraft", "custom_data"), BinaryTagHolder.binaryTagHolder("{name:'%key%'}"));
+        data.put(Key.key("minecraft", "removed_marker"),
+                net.kyori.adventure.text.event.DataComponentValue.removed());
+
+        Component template = Component.text("literal")
+                .hoverEvent(HoverEvent.showItem(HoverEvent.ShowItem.showItem(
+                        Key.key("minecraft", "stone"), 3,
+                        BinaryTagHolder.binaryTagHolder("{display:{Name:'%key%'}}"))));
+        template = template.append(Component.text("data")
+                .hoverEvent(HoverEvent.showItem(HoverEvent.ShowItem.showItem(
+                        Key.key("minecraft", "stone"), 3).dataComponents(data))));
+        for (ClickEvent click : clicks) {
+            template = template.append(Component.text("click").clickEvent(click));
+        }
+        final Component result = ComponentReplacer.replace(template, resolver, null);
+
+        final HoverEvent.ShowItem item = (HoverEvent.ShowItem) result.hoverEvent().value();
+        assertEquals("{display:{Name:'resolved'}}", item.nbt().string());
+        final HoverEvent.ShowItem dataItem = (HoverEvent.ShowItem) result.children().get(0).hoverEvent().value();
+        assertEquals("{name:'resolved'}", ((BinaryTagHolder)
+                dataItem.dataComponents().get(Key.key("minecraft", "custom_data"))).string());
+        assertEquals(data.get(Key.key("minecraft", "removed_marker")),
+                dataItem.dataComponents().get(Key.key("minecraft", "removed_marker")));
+        for (int i = 0; i < expected.size(); i++) {
+            assertEquals(expected.get(i), result.children().get(i + 1).clickEvent());
+        }
+    }
+
+    @Test
+    void legacyReplacementPreservesHoverEntityTranslationArgumentsAndUnknownKinds() {
+        final Component entityName = Component.text("Entity %key%").color(NamedTextColor.GOLD);
+        final Component template = Component.text("%key%")
+                .hoverEvent(HoverEvent.showEntity(Key.key("minecraft", "pig"),
+                        UUID.fromString("00000000-0000-0000-0000-000000000001"), entityName))
+                .append(Component.translatable("test.translation")
+                        .arguments(TranslationArgument.numeric(42),
+                                TranslationArgument.component(Component.text("%key%")))
+                        .fallback("literal %key%"))
+                .append(Component.blockNBT("CustomName", BlockNBTComponent.Pos.fromString("0 0 0")))
+                .append(Component.selector("@a").separator(Component.text("%key%")));
+
+        final Component result = ComponentReplacer.replace(template,
+                value -> value.replace("%key%", "resolved"), null);
+
+        final HoverEvent.ShowEntity entity = (HoverEvent.ShowEntity) result.hoverEvent().value();
+        assertEquals("Entity resolved", textContent(entity.name()));
+        final net.kyori.adventure.text.TranslatableComponent translation =
+                (net.kyori.adventure.text.TranslatableComponent) result.children().get(0);
+        assertEquals(42, translation.arguments().get(0).value());
+        assertEquals("resolved", textContent(translation.arguments().get(1).asComponent()));
+        assertEquals("literal %key%", translation.fallback());
+        assertTrue(result.children().get(1) instanceof BlockNBTComponent);
+        final SelectorComponent selector = (SelectorComponent) result.children().get(2);
+        assertEquals("%key%", textContent(selector.separator()));
+    }
+
+    @Test
+    void nativeProviderOutputIsNotFlattenedIntoLegacyClickOrItemPayloads() {
+        final NativeExpansion nativeExpansion = new NativeExpansion() {
+            @Override
+            public Component onComponentRequest(final OfflinePlayer player, final String params) {
+                return Component.text("native-%legacy_value%");
+            }
+        };
+        final LegacyExpansion legacyExpansion = new LegacyExpansion() {
+            @Override
+            public String onRequest(final OfflinePlayer player, final String params) {
+                return "legacy";
+            }
+        };
+        final Component input = Component.text("%native_value%")
+                .clickEvent(ClickEvent.runCommand("/say %legacy_value%"))
+                .hoverEvent(HoverEvent.showItem(Key.key("minecraft", "stone"), 1,
+                        BinaryTagHolder.binaryTagHolder("{name:'%legacy_value%'}")));
+
+        final Component output = PAPIComponents.replaceComponents(null, input, PERCENT,
+                new ExactReplacer('%', '%'), null,
+                identifier -> "native".equalsIgnoreCase(identifier) ? nativeExpansion
+                        : "legacy".equalsIgnoreCase(identifier) ? legacyExpansion : null);
+
+        assertEquals("native-%legacy_value%", textContent(output));
+        assertEquals(ClickEvent.runCommand("/say legacy"), output.clickEvent());
+        assertEquals("{name:'legacy'}", ((HoverEvent.ShowItem) output.hoverEvent().value()).nbt().string());
     }
 
     @Test

@@ -22,6 +22,7 @@ package me.clip.placeholderapi;
 
 import me.clip.placeholderapi.expansion.ComponentPlaceholderProvider;
 import me.clip.placeholderapi.expansion.PlaceholderExpansion;
+import me.clip.placeholderapi.replacer.ComponentReplacer;
 import me.clip.placeholderapi.replacer.ExactReplacer;
 import me.clip.placeholderapi.replacer.RelationalExactReplacer;
 import net.kyori.adventure.text.Component;
@@ -33,6 +34,7 @@ import org.jetbrains.annotations.Nullable;
 
 import java.util.List;
 import java.util.function.Function;
+import java.util.regex.Matcher;
 import java.util.regex.MatchResult;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
@@ -212,9 +214,21 @@ public final class PAPIComponents {
                                                final Function<String, ComponentLike> deserializer,
                                                final Function<String, PlaceholderExpansion> lookup,
                                                final Function<String, String> stringResolver) {
-        return component.replaceText(config -> config.match(pattern)
-                .replacement((match, builder) -> resolveComponent(player, match, exactReplacer,
-                        deserializer, lookup, stringResolver)));
+        return ComponentReplacer.replace(component,
+                value -> resolveEventString(value, pattern, stringResolver), pattern,
+                (match, builder) -> resolveComponent(player, match, exactReplacer,
+                        deserializer, lookup, stringResolver));
+    }
+
+    private static String resolveEventString(final String value, final Pattern pattern,
+                                             final Function<String, String> stringResolver) {
+        final Matcher matcher = pattern.matcher(value);
+        final StringBuffer result = new StringBuffer();
+        while (matcher.find()) {
+            matcher.appendReplacement(result, Matcher.quoteReplacement(stringResolver.apply(matcher.group())));
+        }
+        matcher.appendTail(result);
+        return result.toString();
     }
 
     private static ComponentLike resolveComponent(final OfflinePlayer player, final MatchResult match,
