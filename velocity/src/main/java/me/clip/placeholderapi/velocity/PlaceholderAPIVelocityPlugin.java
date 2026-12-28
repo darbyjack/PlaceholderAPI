@@ -26,7 +26,8 @@ public final class PlaceholderAPIVelocityPlugin {
     @Subscribe
     public void onProxyInitialize(final ProxyInitializeEvent event) {
         proxy.getCommandManager().register(proxy.getCommandManager().metaBuilder("placeholderapi")
-                .aliases("papi").plugin(this).build(), new PlaceholderVelocityCommand(proxy, api));
+                .aliases("papi").plugin(this).build(), new PlaceholderVelocityCommand(proxy, api,
+                        getClass().getPackage().getImplementationVersion()));
         logger.info("PlaceholderAPI Velocity adapter initialized");
     }
 }

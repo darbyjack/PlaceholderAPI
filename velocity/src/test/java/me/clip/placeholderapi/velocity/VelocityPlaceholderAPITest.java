@@ -2,7 +2,11 @@ package me.clip.placeholderapi.velocity;
 
 import com.velocitypowered.api.proxy.Player;
 import net.kyori.adventure.text.Component;
+import net.kyori.adventure.text.BlockNBTComponent;
+import net.kyori.adventure.text.SelectorComponent;
 import net.kyori.adventure.text.TextComponent;
+import net.kyori.adventure.text.TranslationArgument;
+import net.kyori.adventure.text.TranslatableComponent;
 import net.kyori.adventure.text.event.HoverEvent;
 import net.kyori.adventure.text.format.NamedTextColor;
 import org.junit.jupiter.api.Test;
@@ -24,7 +28,8 @@ class VelocityPlaceholderAPITest {
 
         assertEquals("ok VALUE %missing_x% {missing_x}", api.setPlaceholders(null, "ok %TEST_value% %missing_x% {missing_x}"));
         assertEquals("ok VALUE {missing_x}", api.setBracketPlaceholders(null, "ok {TEST_value} {missing_x}"));
-        assertEquals("NO_SEPARATOR", api.setPlaceholders(null, "%test_no_separator%"));
+        assertEquals("%test% %test no_separator% VALUE", api.setPlaceholders(null,
+                "%test% %test no_separator% %test_value%"));
     }
 
     @Test
@@ -39,6 +44,28 @@ class VelocityPlaceholderAPITest {
         assertFalse(api.unregister(second));
         assertTrue(api.unregister(first));
         assertEquals("%test_value%", api.setPlaceholders(null, "%test_value%"));
+    }
+
+    @Test
+    void equalButDistinctExpansionCannotUnregisterRegisteredInstance() {
+        final VelocityPlaceholderAPI api = new VelocityPlaceholderAPI();
+        class EqualExpansion extends VelocityPlaceholderExpansion {
+            @Override public String getIdentifier() { return "test"; }
+            @Override public String onRequest(final Player player, final String parameters) { return "value"; }
+            @Override public boolean equals(final Object other) { return other instanceof EqualExpansion; }
+            @Override public int hashCode() { return 1; }
+        }
+        final VelocityPlaceholderExpansion registered = new EqualExpansion();
+        final VelocityPlaceholderExpansion equalButDistinct = new EqualExpansion();
+        assertTrue(api.register(registered));
+        assertFalse(api.unregister(equalButDistinct));
+        assertTrue(api.unregister(registered));
+    }
+
+    @Test
+    void registrationRejectsIdentifiersTheSharedParserCannotAddress() {
+        final VelocityPlaceholderAPI api = new VelocityPlaceholderAPI();
+        assertFalse(api.register(expansion("two words", (player, params) -> "unreachable")));
     }
 
     @Test
@@ -77,8 +104,53 @@ class VelocityPlaceholderAPITest {
 
         assertTrue(result.toString().contains("argument"));
         assertTrue(result.toString().contains("hover "));
-        assertTrue(result.toString().contains("content='value'"));
+        assertTrue(result.toString().contains("content='value'"), result.toString());
         assertFalse(result.toString().contains("test_value"));
+    }
+
+    @Test
+    void nativeComponentsFollowSharedTokenRulesAndWalkNestedHoverEntityNames() {
+        final VelocityPlaceholderAPI api = new VelocityPlaceholderAPI();
+        api.register(expansion("test", (player, params) -> params));
+        final Component entityName = Component.text("entity %test_name%")
+                .hoverEvent(HoverEvent.showText(Component.text("nested %test_hover%")));
+        final Component input = Component.text("%test% %test_value%")
+                .hoverEvent(HoverEvent.showEntity(net.kyori.adventure.key.Key.key("minecraft:pig"),
+                        java.util.UUID.fromString("1f278ef1-62a3-4ef9-b11a-29d5e06e5a4d"), entityName));
+
+        final Component result = api.setPlaceholders(null, input);
+        assertTrue(result.toString().contains("%test%"));
+        assertTrue(result.toString().contains("content='value'"));
+        assertTrue(result.toString().contains("content='name'"));
+        assertTrue(result.toString().contains("content='hover'"));
+        final Component whitespace = Component.text("%test no_separator%");
+        assertSame(whitespace, api.setPlaceholders(null, whitespace));
+    }
+
+    @Test
+    void nativeTraversalPreservesTranslationFallbackPrimitiveArgumentsAndSeparators() {
+        final VelocityPlaceholderAPI api = new VelocityPlaceholderAPI();
+        api.register(expansion("test", (player, params) -> params));
+        final Component template = Component.translatable("test.translation")
+                .arguments(TranslationArgument.numeric(42),
+                        TranslationArgument.component(Component.text("%test_argument%")))
+                .fallback("literal %test_fallback%")
+                .append(Component.blockNBT("CustomName", BlockNBTComponent.Pos.fromString("0 0 0"))
+                        .separator(Component.text("%test_nbt%")))
+                .append(Component.selector("@a").separator(Component.text("%test_selector%")));
+
+        final Component result = api.setPlaceholders(null, template);
+        final TranslatableComponent translation = (TranslatableComponent) result;
+        assertEquals(42, translation.arguments().get(0).value());
+        assertEquals("argument", textContent(translation.arguments().get(1).asComponent()));
+        assertEquals("literal %test_fallback%", translation.fallback());
+        final BlockNBTComponent nbt = (BlockNBTComponent) result.children().get(0);
+        final SelectorComponent selector = (SelectorComponent) result.children().get(1);
+        assertEquals("nbt", textContent(nbt.separator()));
+        assertEquals("selector", textContent(selector.separator()));
+
+        final Component brackets = api.setBracketPlaceholders(null, Component.text("{test_bracket} {test}"));
+        assertEquals("bracket {test}", textContent(brackets));
     }
 
     @Test
@@ -112,6 +184,13 @@ class VelocityPlaceholderAPITest {
         nodes.add(component);
         for (final Component child : component.children()) nodes.addAll(flatten(child));
         return nodes;
+    }
+
+    private static String textContent(final Component component) {
+        final StringBuilder result = new StringBuilder();
+        if (component instanceof TextComponent) result.append(((TextComponent) component).content());
+        for (final Component child : component.children()) result.append(textContent(child));
+        return result.toString();
     }
 
     private static Player player() {

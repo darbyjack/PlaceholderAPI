@@ -15,10 +15,16 @@ import java.util.List;
 final class PlaceholderVelocityCommand implements SimpleCommand {
     private final ProxyServer proxy;
     private final VelocityPlaceholderAPI api;
+    private final String pluginVersion;
 
     PlaceholderVelocityCommand(final ProxyServer proxy, final VelocityPlaceholderAPI api) {
+        this(proxy, api, "unknown");
+    }
+
+    PlaceholderVelocityCommand(final ProxyServer proxy, final VelocityPlaceholderAPI api, final String pluginVersion) {
         this.proxy = proxy;
         this.api = api;
+        this.pluginVersion = pluginVersion;
     }
 
     @Override
@@ -27,7 +33,7 @@ final class PlaceholderVelocityCommand implements SimpleCommand {
         final List<String> args = new ArrayList<>();
         Collections.addAll(args, invocation.arguments());
         final String command = args.isEmpty() ? "help" : args.remove(0).toLowerCase(java.util.Locale.ROOT);
-        final VelocityOperations operations = new VelocityOperations(proxy, api, source);
+        final VelocityOperations operations = new VelocityOperations(proxy, api, source, pluginVersion);
         final PapiCommandBehavior.Capabilities capabilities = capabilities(source);
         final PapiCommandBehavior.Outcome outcome = PapiCommandBehavior.execute(command, command, args,
                 capabilities, operations, null, null);
@@ -38,7 +44,7 @@ final class PlaceholderVelocityCommand implements SimpleCommand {
     public List<String> suggest(final Invocation invocation) {
         final List<String> arguments = new ArrayList<>();
         Collections.addAll(arguments, invocation.arguments());
-        final VelocityOperations operations = new VelocityOperations(proxy, api, invocation.source());
+        final VelocityOperations operations = new VelocityOperations(proxy, api, invocation.source(), pluginVersion);
         final PapiCommandBehavior.Capabilities capabilities = capabilities(invocation.source());
         final List<String> values;
         if (arguments.size() <= 1) {
@@ -47,7 +53,7 @@ final class PlaceholderVelocityCommand implements SimpleCommand {
                             "parserel", "unregister", "version").contains(label))
                     .distinct().toList();
         } else {
-            final String command = arguments.get(0);
+            final String command = arguments.get(0).toLowerCase(java.util.Locale.ROOT);
             values = PapiCommandBehavior.complete(command, command, arguments.subList(1, arguments.size()),
                     capabilities, operations);
         }
@@ -108,15 +114,18 @@ final class PlaceholderVelocityCommand implements SimpleCommand {
         private final ProxyServer proxy;
         private final VelocityPlaceholderAPI api;
         private final CommandSource source;
+        private final String pluginVersion;
 
-        private VelocityOperations(final ProxyServer proxy, final VelocityPlaceholderAPI api, final CommandSource source) {
+        private VelocityOperations(final ProxyServer proxy, final VelocityPlaceholderAPI api,
+                                   final CommandSource source, final String pluginVersion) {
             this.proxy = proxy;
             this.api = api;
             this.source = source;
+            this.pluginVersion = pluginVersion;
         }
 
         @Override public PapiCommandBehavior.PluginInfo pluginInfo() {
-            return new PapiCommandBehavior.PluginInfo("Velocity", "Velocity", proxy.getVersion().getVersion(),
+            return new PapiCommandBehavior.PluginInfo(pluginVersion, "Velocity", proxy.getVersion().getVersion(),
                     System.getProperty("java.version"));
         }
         @Override public List<PapiCommandBehavior.Expansion> localExpansions() {

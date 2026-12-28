@@ -15,9 +15,10 @@ description = "An awesome placeholder provider!"
 
 val paper by sourceSets.creating {
     java.srcDir("src/paper/java")
+    java.srcDir("src/nativeComponent/java")
 
     // paper can see main code
-    compileClasspath += sourceSets.main.get().output
+    compileClasspath += sourceSets.main.get().output + sourceSets.main.get().compileClasspath
     runtimeClasspath += output + compileClasspath
 }
 

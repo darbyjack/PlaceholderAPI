@@ -20,6 +20,7 @@
 
 package me.clip.placeholderapi.replacer;
 
+import me.clip.placeholderapi.internal.core.StringPlaceholderParser;
 import net.kyori.adventure.key.Key;
 import net.kyori.adventure.nbt.api.BinaryTagHolder;
 import net.kyori.adventure.text.Component;
@@ -49,6 +50,29 @@ import java.util.regex.Pattern;
 public class ComponentReplacer {
     private static final Pattern TEXT_CONTENT = Pattern.compile("(?s)^.*$");
 
+    @ApiStatus.Internal
+    @NotNull
+    public static Component replaceNative(@NotNull final Component component,
+                                          @NotNull final Function<String, String> eventReplacer,
+                                          final char head, final char tail,
+                                          @NotNull final BiFunction<String, String, Component> textResolver) {
+        return replaceOriginal(component, eventReplacer, null, null, text -> {
+            final List<StringPlaceholderParser.Segment<Component>> segments =
+                    StringPlaceholderParser.segments(text, head, tail, textResolver);
+            boolean resolved = false;
+            for (StringPlaceholderParser.Segment<Component> segment : segments) {
+                if (!segment.isLiteral()) { resolved = true; break; }
+            }
+            if (!resolved) return null;
+            Component result = Component.empty();
+            for (StringPlaceholderParser.Segment<Component> segment : segments) {
+                final ComponentLike piece = segment.isLiteral() ? Component.text(segment.getLiteral()) : segment.getValue();
+                result = result.append(piece);
+            }
+            return result;
+        });
+    }
+
     @NotNull
     public static Component replace(@NotNull final Component component,
                                     @NotNull final Function<String, String> replacer,
@@ -65,19 +89,26 @@ public class ComponentReplacer {
                                     @NotNull final Function<String, String> eventReplacer,
                                     @NotNull final Pattern textPattern,
                                     @NotNull final BiFunction<MatchResult, TextComponent.Builder, ComponentLike> textReplacement) {
-        return replaceOriginal(component, eventReplacer, textPattern, textReplacement);
+        return replaceOriginal(component, eventReplacer, textPattern, textReplacement, null);
     }
 
     private static Component replaceOriginal(final Component original,
                                              final Function<String, String> eventReplacer,
                                              final Pattern textPattern,
-                                             final BiFunction<MatchResult, TextComponent.Builder, ComponentLike> textReplacement) {
+                                             final BiFunction<MatchResult, TextComponent.Builder, ComponentLike> textReplacement,
+                                             final Function<String, Component> nativeTextReplacement) {
         Component result = original;
         boolean textReplaced = false;
 
         if (original instanceof TextComponent) {
             final TextComponent text = (TextComponent) original;
-            if (textPattern.matcher(text.content()).find()) {
+            if (nativeTextReplacement != null) {
+                final Component nativeResult = nativeTextReplacement.apply(text.content());
+                if (nativeResult != null) {
+                    result = nativeResult;
+                    textReplaced = true;
+                }
+            } else if (textPattern.matcher(text.content()).find()) {
                 result = Component.text(text.content()).replaceText(config -> config.match(textPattern)
                         .replacement(textReplacement));
                 textReplaced = true;
@@ -88,7 +119,7 @@ public class ComponentReplacer {
             for (TranslationArgument argument : translatable.arguments()) {
                 arguments.add(argument.value() instanceof Component
                         ? TranslationArgument.component(replaceOriginal((Component) argument.value(), eventReplacer,
-                                textPattern, textReplacement)) : argument);
+                                textPattern, textReplacement, nativeTextReplacement)) : argument);
             }
             if (!arguments.equals(translatable.arguments())) {
                 result = translatable.arguments(arguments);
@@ -97,7 +128,7 @@ public class ComponentReplacer {
             final SelectorComponent selector = (SelectorComponent) original;
             if (selector.separator() != null) {
                 final Component separator = replaceOriginal(selector.separator(), eventReplacer, textPattern,
-                        textReplacement);
+                        textReplacement, nativeTextReplacement);
                 if (!separator.equals(selector.separator())) {
                     result = selector.separator(separator);
                 }
@@ -106,7 +137,7 @@ public class ComponentReplacer {
             final NBTComponent nbt = (NBTComponent) original;
             if (nbt.separator() != null) {
                 final Component separator = replaceOriginal(nbt.separator(), eventReplacer, textPattern,
-                        textReplacement);
+                        textReplacement, nativeTextReplacement);
                 if (!separator.equals(nbt.separator())) {
                     result = nbt.separator(separator);
                 }
@@ -114,12 +145,14 @@ public class ComponentReplacer {
         }
 
         final Style originalStyle = original.style();
-        final Style processedStyle = replaceStyle(originalStyle, eventReplacer, textPattern, textReplacement);
+        final Style processedStyle = replaceStyle(originalStyle, eventReplacer, textPattern, textReplacement,
+                nativeTextReplacement);
         List<Component> children = null;
         if (!original.children().isEmpty()) {
             children = new ArrayList<>();
             for (Component child : original.children()) {
-                children.add(replaceOriginal(child, eventReplacer, textPattern, textReplacement));
+                children.add(replaceOriginal(child, eventReplacer, textPattern, textReplacement,
+                        nativeTextReplacement));
             }
         }
 
@@ -151,12 +184,14 @@ public class ComponentReplacer {
 
     private static Style replaceStyle(final Style style, final Function<String, String> eventReplacer,
                                       final Pattern textPattern,
-                                      final BiFunction<MatchResult, TextComponent.Builder, ComponentLike> textReplacement) {
+                                      final BiFunction<MatchResult, TextComponent.Builder, ComponentLike> textReplacement,
+                                      final Function<String, Component> nativeTextReplacement) {
         Style result = style;
         final ClickEvent click = style.clickEvent();
         if (click != null && click.payload() instanceof ClickEvent.Payload.Text) {
             final String value = ((ClickEvent.Payload.Text) click.payload()).value();
-            final String replaced = replacePayload(value, eventReplacer, textPattern);
+            final String replaced = textPattern == null ? eventReplacer.apply(value)
+                    : replacePayload(value, eventReplacer, textPattern);
             if (!value.equals(replaced)) {
                 if (click.action() == ClickEvent.Action.OPEN_URL) {
                     result = result.clickEvent(ClickEvent.openUrl(replaced));
@@ -177,11 +212,11 @@ public class ComponentReplacer {
             final Object value = hover.value();
             if (value instanceof Component) {
                 result = result.hoverEvent(HoverEvent.showText(replaceOriginal((Component) value, eventReplacer,
-                        textPattern, textReplacement)));
+                        textPattern, textReplacement, nativeTextReplacement)));
             } else if (value instanceof HoverEvent.ShowEntity) {
                 final HoverEvent.ShowEntity entity = (HoverEvent.ShowEntity) value;
                 final Component name = entity.name() == null ? null : replaceOriginal(entity.name(), eventReplacer,
-                        textPattern, textReplacement);
+                        textPattern, textReplacement, nativeTextReplacement);
                 if (!java.util.Objects.equals(name, entity.name())) {
                     result = result.hoverEvent(HoverEvent.showEntity(entity.type(), entity.id(), name));
                 }
@@ -201,7 +236,8 @@ public class ComponentReplacer {
         HoverEvent.ShowItem result = item;
         if (item.nbt() != null && !item.nbt().string().isEmpty()) {
             final String original = item.nbt().string();
-            final String replaced = replacePayload(original, eventReplacer, textPattern);
+            final String replaced = textPattern == null ? eventReplacer.apply(original)
+                    : replacePayload(original, eventReplacer, textPattern);
             if (!original.equals(replaced)) {
                 result = result.nbt(BinaryTagHolder.binaryTagHolder(replaced));
             }
@@ -213,7 +249,8 @@ public class ComponentReplacer {
                     continue;
                 }
                 final BinaryTagHolder holder = (BinaryTagHolder) entry.getValue();
-                final String replaced = replacePayload(holder.string(), eventReplacer, textPattern);
+                final String replaced = textPattern == null ? eventReplacer.apply(holder.string())
+                        : replacePayload(holder.string(), eventReplacer, textPattern);
                 if (!holder.string().equals(replaced)) {
                     if (replacedValues == null) {
                         replacedValues = new HashMap<>(item.dataComponents());

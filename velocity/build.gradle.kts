@@ -19,6 +19,10 @@ dependencies {
     testRuntimeOnly("org.junit.platform:junit-platform-launcher:1.11.4")
 }
 
+sourceSets.main {
+    java.srcDir("../src/nativeComponent/java")
+}
+
 java {
     toolchain.languageVersion.set(JavaLanguageVersion.of(25))
     sourceCompatibility = JavaVersion.VERSION_25
@@ -33,6 +37,11 @@ tasks.withType<JavaCompile>().configureEach {
 tasks.withType<com.github.jengelman.gradle.plugins.shadow.tasks.ShadowJar>().configureEach {
     archiveClassifier.set("")
     configurations = listOf(project.configurations.runtimeClasspath.get())
+    manifest.attributes["Implementation-Version"] = project.version
+}
+
+tasks.jar {
+    archiveClassifier.set("plain")
 }
 
 tasks.test {
