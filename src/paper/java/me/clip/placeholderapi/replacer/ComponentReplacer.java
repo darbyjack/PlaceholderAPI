@@ -24,25 +24,27 @@ import net.kyori.adventure.key.Key;
 import net.kyori.adventure.nbt.api.BinaryTagHolder;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.ComponentLike;
+import net.kyori.adventure.text.NBTComponent;
+import net.kyori.adventure.text.SelectorComponent;
 import net.kyori.adventure.text.TextComponent;
 import net.kyori.adventure.text.TranslatableComponent;
 import net.kyori.adventure.text.TranslationArgument;
 import net.kyori.adventure.text.event.ClickEvent;
 import net.kyori.adventure.text.event.DataComponentValue;
 import net.kyori.adventure.text.event.HoverEvent;
+import net.kyori.adventure.text.format.Style;
 import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.UUID;
 import java.util.function.BiFunction;
 import java.util.function.Function;
 import java.util.regex.MatchResult;
 import java.util.regex.Pattern;
-import java.util.stream.Collectors;
 
 public class ComponentReplacer {
     private static final Pattern TEXT_CONTENT = Pattern.compile("(?s)^.*$");
@@ -63,135 +65,165 @@ public class ComponentReplacer {
                                     @NotNull final Function<String, String> eventReplacer,
                                     @NotNull final Pattern textPattern,
                                     @NotNull final BiFunction<MatchResult, TextComponent.Builder, ComponentLike> textReplacement) {
-        final Map<String, String> protectedPayloads = new HashMap<>();
-        final Component protectedComponent = mapPayloads(component, eventReplacer, protectedPayloads);
-        final Component replaced = protectedComponent.replaceText(config -> config.match(textPattern)
-                .replacement((match, builder) -> protectedPayloads.containsKey(match.group())
-                        ? builder.content(match.group()) : textReplacement.apply(match, builder)));
-        final Component withEntityNames = replaceEntityNames(replaced, textPattern, textReplacement, protectedPayloads);
-        return mapPayloads(withEntityNames, value -> protectedPayloads.getOrDefault(value, value), null);
+        return replaceOriginal(component, eventReplacer, textPattern, textReplacement);
     }
 
-    private static Component replaceEntityNames(final Component component, final Pattern pattern,
-                                                final BiFunction<MatchResult, TextComponent.Builder, ComponentLike> replacement,
-                                                final Map<String, String> protectedPayloads) {
-        Component result = component;
-        final HoverEvent<?> hover = component.hoverEvent();
-        if (hover != null && hover.value() instanceof HoverEvent.ShowEntity) {
-            final HoverEvent.ShowEntity entity = (HoverEvent.ShowEntity) hover.value();
-            if (entity.name() != null) {
-                final Component name = replaceNestedText(entity.name(), pattern, replacement, protectedPayloads);
-                result = result.hoverEvent(HoverEvent.showEntity(entity.type(), entity.id(), name));
-            }
-        }
-        if (!component.children().isEmpty()) {
-            result = result.children(component.children().stream()
-                    .map(child -> replaceEntityNames(child, pattern, replacement, protectedPayloads))
-                    .collect(Collectors.toList()));
-        }
-        if (component instanceof TranslatableComponent) {
-            final List<TranslationArgument> arguments = new java.util.ArrayList<>();
-            for (TranslationArgument argument : ((TranslatableComponent) component).arguments()) {
-                arguments.add(argument.value() instanceof Component
-                        ? TranslationArgument.component(replaceEntityNames((Component) argument.value(), pattern,
-                                replacement, protectedPayloads)) : argument);
-            }
-            result = ((TranslatableComponent) result).arguments(arguments);
-        }
-        return result;
-    }
+    private static Component replaceOriginal(final Component original,
+                                             final Function<String, String> eventReplacer,
+                                             final Pattern textPattern,
+                                             final BiFunction<MatchResult, TextComponent.Builder, ComponentLike> textReplacement) {
+        Component result = original;
+        boolean textReplaced = false;
 
-    private static Component replaceNestedText(final Component component, final Pattern pattern,
-                                               final BiFunction<MatchResult, TextComponent.Builder, ComponentLike> replacement,
-                                               final Map<String, String> protectedPayloads) {
-        return component.replaceText(config -> config.match(pattern)
-                .replacement((match, builder) -> protectedPayloads.containsKey(match.group())
-                        ? builder.content(match.group()) : replacement.apply(match, builder)));
-    }
-
-    private static Component mapPayloads(final Component component, final Function<String, String> replacer,
-                                         final Map<String, String> protectedPayloads) {
-        Component result = component;
-        final HoverEvent<?> hover = component.hoverEvent();
-        if (hover != null) {
-            final Object value = hover.value();
-            if (value instanceof HoverEvent.ShowItem) {
-                final HoverEvent.ShowItem original = (HoverEvent.ShowItem) value;
-                HoverEvent.ShowItem updated = original;
-                if (original.nbt() != null && !original.nbt().string().isEmpty()) {
-                    updated = updated.nbt(BinaryTagHolder.binaryTagHolder(mapPayload(original.nbt().string(),
-                            replacer, protectedPayloads)));
-                }
-                if (!original.dataComponents().isEmpty()) {
-                    final Map<Key, DataComponentValue> values = new HashMap<>();
-                    for (Map.Entry<Key, DataComponentValue> entry : original.dataComponents().entrySet()) {
-                        final DataComponentValue data = entry.getValue();
-                        values.put(entry.getKey(), data instanceof BinaryTagHolder
-                                ? BinaryTagHolder.binaryTagHolder(mapPayload(((BinaryTagHolder) data).string(),
-                                        replacer, protectedPayloads))
-                                : data);
-                    }
-                    updated = updated.dataComponents(values);
-                }
-                result = result.hoverEvent(HoverEvent.showItem(updated));
-            } else if (value instanceof Component) {
-                result = result.hoverEvent(HoverEvent.showText(mapPayloads((Component) value, replacer, protectedPayloads)));
-            } else if (value instanceof HoverEvent.ShowEntity) {
-                final HoverEvent.ShowEntity entity = (HoverEvent.ShowEntity) value;
-                result = result.hoverEvent(HoverEvent.showEntity(entity.type(), entity.id(), entity.name() == null
-                        ? null : mapPayloads(entity.name(), replacer, protectedPayloads)));
+        if (original instanceof TextComponent) {
+            final TextComponent text = (TextComponent) original;
+            if (textPattern.matcher(text.content()).find()) {
+                result = Component.text(text.content()).replaceText(config -> config.match(textPattern)
+                        .replacement(textReplacement));
+                textReplaced = true;
             }
-        }
-
-        final ClickEvent click = component.clickEvent();
-        if (click != null && click.payload() instanceof ClickEvent.Payload.Text) {
-            final String action = click.action().toString();
-            if ("open_url".equals(action) || "open_file".equals(action) || "run_command".equals(action)
-                    || "suggest_command".equals(action) || "copy_to_clipboard".equals(action)) {
-                final String payload = mapPayload(((ClickEvent.Payload.Text) click.payload()).value(), replacer,
-                        protectedPayloads);
-                final ClickEvent replacement;
-                if ("open_url".equals(action)) {
-                    replacement = ClickEvent.openUrl(payload);
-                } else if ("open_file".equals(action)) {
-                    replacement = ClickEvent.openFile(payload);
-                } else if ("run_command".equals(action)) {
-                    replacement = ClickEvent.runCommand(payload);
-                } else if ("suggest_command".equals(action)) {
-                    replacement = ClickEvent.suggestCommand(payload);
-                } else {
-                    replacement = ClickEvent.copyToClipboard(payload);
-                }
-                result = result.clickEvent(replacement);
-            }
-        }
-
-        if (!component.children().isEmpty()) {
-            result = result.children(component.children().stream()
-                    .map(child -> mapPayloads(child, replacer, protectedPayloads))
-                    .collect(Collectors.toList()));
-        }
-        if (component instanceof TranslatableComponent) {
-            final TranslatableComponent translatable = (TranslatableComponent) component;
-            final List<TranslationArgument> arguments = new java.util.ArrayList<>();
+        } else if (original instanceof TranslatableComponent) {
+            final TranslatableComponent translatable = (TranslatableComponent) original;
+            final List<TranslationArgument> arguments = new ArrayList<>();
             for (TranslationArgument argument : translatable.arguments()) {
                 arguments.add(argument.value() instanceof Component
-                        ? TranslationArgument.component(mapPayloads((Component) argument.value(), replacer,
-                                protectedPayloads))
-                        : argument);
+                        ? TranslationArgument.component(replaceOriginal((Component) argument.value(), eventReplacer,
+                                textPattern, textReplacement)) : argument);
             }
-            result = ((TranslatableComponent) result).arguments(arguments);
+            if (!arguments.equals(translatable.arguments())) {
+                result = translatable.arguments(arguments);
+            }
+        } else if (original instanceof SelectorComponent) {
+            final SelectorComponent selector = (SelectorComponent) original;
+            if (selector.separator() != null) {
+                final Component separator = replaceOriginal(selector.separator(), eventReplacer, textPattern,
+                        textReplacement);
+                if (!separator.equals(selector.separator())) {
+                    result = selector.separator(separator);
+                }
+            }
+        } else if (original instanceof NBTComponent) {
+            final NBTComponent nbt = (NBTComponent) original;
+            if (nbt.separator() != null) {
+                final Component separator = replaceOriginal(nbt.separator(), eventReplacer, textPattern,
+                        textReplacement);
+                if (!separator.equals(nbt.separator())) {
+                    result = nbt.separator(separator);
+                }
+            }
+        }
+
+        final Style originalStyle = original.style();
+        final Style processedStyle = replaceStyle(originalStyle, eventReplacer, textPattern, textReplacement);
+        if (textReplaced) {
+            result = result.style(result.style().merge(processedStyle, Style.Merge.Strategy.IF_ABSENT_ON_TARGET));
+        } else if (!processedStyle.equals(originalStyle)) {
+            result = result.style(processedStyle);
+        }
+
+        if (!original.children().isEmpty()) {
+            final List<Component> children = new ArrayList<>();
+            for (Component child : original.children()) {
+                children.add(replaceOriginal(child, eventReplacer, textPattern, textReplacement));
+            }
+            if (textReplaced) {
+                final List<Component> combined = new ArrayList<>(result.children());
+                combined.addAll(children);
+                result = result.children(combined);
+            } else if (!children.equals(original.children())) {
+                result = result.children(children);
+            }
         }
         return result;
     }
 
-    private static String mapPayload(final String value, final Function<String, String> replacer,
-                                     final Map<String, String> protectedPayloads) {
-        if (protectedPayloads == null) {
-            return replacer.apply(value);
+    private static Style replaceStyle(final Style style, final Function<String, String> eventReplacer,
+                                      final Pattern textPattern,
+                                      final BiFunction<MatchResult, TextComponent.Builder, ComponentLike> textReplacement) {
+        Style result = style;
+        final ClickEvent click = style.clickEvent();
+        if (click != null && click.payload() instanceof ClickEvent.Payload.Text) {
+            final String value = ((ClickEvent.Payload.Text) click.payload()).value();
+            final String replaced = replacePayload(value, eventReplacer, textPattern);
+            if (!value.equals(replaced)) {
+                if (click.action() == ClickEvent.Action.OPEN_URL) {
+                    result = result.clickEvent(ClickEvent.openUrl(replaced));
+                } else if (click.action() == ClickEvent.Action.OPEN_FILE) {
+                    result = result.clickEvent(ClickEvent.openFile(replaced));
+                } else if (click.action() == ClickEvent.Action.RUN_COMMAND) {
+                    result = result.clickEvent(ClickEvent.runCommand(replaced));
+                } else if (click.action() == ClickEvent.Action.SUGGEST_COMMAND) {
+                    result = result.clickEvent(ClickEvent.suggestCommand(replaced));
+                } else if (click.action() == ClickEvent.Action.COPY_TO_CLIPBOARD) {
+                    result = result.clickEvent(ClickEvent.copyToClipboard(replaced));
+                }
+            }
         }
-        final String marker = "PAPI_EVENT_" + UUID.randomUUID();
-        protectedPayloads.put(marker, replacer.apply(value));
-        return marker;
+
+        final HoverEvent<?> hover = style.hoverEvent();
+        if (hover != null) {
+            final Object value = hover.value();
+            if (value instanceof Component) {
+                result = result.hoverEvent(HoverEvent.showText(replaceOriginal((Component) value, eventReplacer,
+                        textPattern, textReplacement)));
+            } else if (value instanceof HoverEvent.ShowEntity) {
+                final HoverEvent.ShowEntity entity = (HoverEvent.ShowEntity) value;
+                final Component name = entity.name() == null ? null : replaceOriginal(entity.name(), eventReplacer,
+                        textPattern, textReplacement);
+                if (!java.util.Objects.equals(name, entity.name())) {
+                    result = result.hoverEvent(HoverEvent.showEntity(entity.type(), entity.id(), name));
+                }
+            } else if (value instanceof HoverEvent.ShowItem) {
+                final HoverEvent.ShowItem item = replaceItem((HoverEvent.ShowItem) value, eventReplacer, textPattern);
+                if (!item.equals(value)) {
+                    result = result.hoverEvent(HoverEvent.showItem(item));
+                }
+            }
+        }
+        return result;
+    }
+
+    private static HoverEvent.ShowItem replaceItem(final HoverEvent.ShowItem item,
+                                                   final Function<String, String> eventReplacer,
+                                                   final Pattern textPattern) {
+        HoverEvent.ShowItem result = item;
+        if (item.nbt() != null && !item.nbt().string().isEmpty()) {
+            final String original = item.nbt().string();
+            final String replaced = replacePayload(original, eventReplacer, textPattern);
+            if (!original.equals(replaced)) {
+                result = result.nbt(BinaryTagHolder.binaryTagHolder(replaced));
+            }
+        }
+        if (!item.dataComponents().isEmpty()) {
+            Map<Key, DataComponentValue> replacedValues = null;
+            for (Map.Entry<Key, DataComponentValue> entry : item.dataComponents().entrySet()) {
+                if (!(entry.getValue() instanceof BinaryTagHolder)) {
+                    continue;
+                }
+                final BinaryTagHolder holder = (BinaryTagHolder) entry.getValue();
+                final String replaced = replacePayload(holder.string(), eventReplacer, textPattern);
+                if (!holder.string().equals(replaced)) {
+                    if (replacedValues == null) {
+                        replacedValues = new HashMap<>(item.dataComponents());
+                    }
+                    replacedValues.put(entry.getKey(), BinaryTagHolder.binaryTagHolder(replaced));
+                }
+            }
+            if (replacedValues != null) {
+                result = result.dataComponents(replacedValues);
+            }
+        }
+        return result;
+    }
+
+    private static String replacePayload(final String value, final Function<String, String> replacer,
+                                         final Pattern textPattern) {
+        final java.util.regex.Matcher matcher = textPattern.matcher(value);
+        final StringBuffer result = new StringBuffer();
+        while (matcher.find()) {
+            matcher.appendReplacement(result, java.util.regex.Matcher.quoteReplacement(replacer.apply(matcher.group())));
+        }
+        matcher.appendTail(result);
+        return result.toString();
     }
 }

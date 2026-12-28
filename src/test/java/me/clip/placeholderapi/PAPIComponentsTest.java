@@ -2,8 +2,10 @@ package me.clip.placeholderapi;
 
 import me.clip.placeholderapi.expansion.ComponentPlaceholderProvider;
 import me.clip.placeholderapi.expansion.PlaceholderExpansion;
+import me.clip.placeholderapi.expansion.Relational;
 import me.clip.placeholderapi.replacer.ComponentReplacer;
 import me.clip.placeholderapi.replacer.ExactReplacer;
+import me.clip.placeholderapi.replacer.RelationalExactReplacer;
 import net.kyori.adventure.key.Key;
 import net.kyori.adventure.nbt.api.BinaryTagHolder;
 import net.kyori.adventure.text.BlockNBTComponent;
@@ -17,14 +19,15 @@ import org.bukkit.OfflinePlayer;
 import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.regex.Pattern;
-import java.util.UUID;
-import java.util.HashMap;
-import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
@@ -38,7 +41,11 @@ class PAPIComponentsTest {
     void nativeProviderReplacesOnlyMatchedTextAndPreservesAdventureData() {
         final List<String> receivedParams = new ArrayList<>();
         final Component output = Component.text("<icon>").color(NamedTextColor.AQUA)
-                .clickEvent(ClickEvent.runCommand("/native"));
+                .clickEvent(ClickEvent.runCommand("/native"))
+                .hoverEvent(HoverEvent.showEntity(Key.key("minecraft", "pig"),
+                        UUID.fromString("00000000-0000-0000-0000-000000000002"),
+                        Component.text("%native_nested%")))
+                .append(Component.text("%native_child%").color(NamedTextColor.BLUE));
         final NativeExpansion expansion = new NativeExpansion() {
             @Override
             public Component onComponentRequest(final OfflinePlayer player, final String params) {
@@ -65,13 +72,15 @@ class PAPIComponentsTest {
 
         final Component result = replace(template, PERCENT, new ExactReplacer('%', '%'), expansion);
 
-        assertEquals(java.util.Arrays.asList("icon_name", "icon_label"), receivedParams);
+        assertEquals(Arrays.asList("icon_name", "icon_label", "separator"), receivedParams);
         assertEquals(NamedTextColor.GOLD, result.color());
         assertEquals(Key.key("test", "font"), result.font());
         assertEquals("inserted", result.insertion());
         assertEquals(ClickEvent.runCommand("/keep %native_icon_name%"), result.clickEvent());
         assertEquals(template.hoverEvent(), result.hoverEvent());
-        assertEquals("Before <icon> after", textContent(result));
+        assertEquals("Before <icon>%native_child% after", textContent(result));
+        assertEquals(output.children(), findText(result, "<icon>").children());
+        assertEquals(output.hoverEvent(), findText(result, "<icon>").hoverEvent());
 
         final Component translated = result.children().stream()
                 .filter(child -> child instanceof net.kyori.adventure.text.TranslatableComponent)
@@ -87,7 +96,7 @@ class PAPIComponentsTest {
         final SelectorComponent resultSelector = (SelectorComponent) result.children().stream()
                 .filter(child -> child instanceof SelectorComponent)
                 .findFirst().orElseThrow(AssertionError::new);
-        assertEquals("%native_separator%", textContent(resultSelector.separator()));
+        assertEquals("<icon>%native_child%", textContent(resultSelector.separator()));
         assertEquals(output.clickEvent(), findText(result, "<icon>").clickEvent());
     }
 
@@ -265,7 +274,8 @@ class PAPIComponentsTest {
                         .arguments(TranslationArgument.numeric(42),
                                 TranslationArgument.component(Component.text("%key%")))
                         .fallback("literal %key%"))
-                .append(Component.blockNBT("CustomName", BlockNBTComponent.Pos.fromString("0 0 0")))
+                .append(Component.blockNBT("CustomName", BlockNBTComponent.Pos.fromString("0 0 0"))
+                        .separator(Component.text("%key%")))
                 .append(Component.selector("@a").separator(Component.text("%key%")));
 
         final Component result = ComponentReplacer.replace(template,
@@ -279,8 +289,53 @@ class PAPIComponentsTest {
         assertEquals("resolved", textContent(translation.arguments().get(1).asComponent()));
         assertEquals("literal %key%", translation.fallback());
         assertTrue(result.children().get(1) instanceof BlockNBTComponent);
+        assertEquals("resolved", textContent(((BlockNBTComponent) result.children().get(1)).separator()));
         final SelectorComponent selector = (SelectorComponent) result.children().get(2);
-        assertEquals("%key%", textContent(selector.separator()));
+        assertEquals("resolved", textContent(selector.separator()));
+    }
+
+    @Test
+    void legacyRecursionHandlesNestedShowTextAndEntityNamesOnceInInputOrder() {
+        final List<String> calls = new ArrayList<>();
+        final Component innerEntity = Component.text("Entity %key%").hoverEvent(
+                HoverEvent.showText(Component.text("nested %key%")));
+        final Component template = Component.text("outer %key%")
+                .hoverEvent(HoverEvent.showText(Component.text("show %key%")
+                        .hoverEvent(HoverEvent.showEntity(Key.key("minecraft", "pig"),
+                                UUID.fromString("00000000-0000-0000-0000-000000000003"), innerEntity))))
+                .append(Component.text("child %key%"));
+
+        final Component result = ComponentReplacer.replace(template, value -> {
+            calls.add(value);
+            return value.replace("%key%", "done");
+        }, null);
+
+        final Component hover = (Component) result.hoverEvent().value();
+        final HoverEvent.ShowEntity shown = (HoverEvent.ShowEntity) hover.hoverEvent().value();
+        assertEquals("show done", textContent(hover));
+        assertEquals("Entity done", textContent(shown.name()));
+        final Component nestedHover = (Component) shown.name().hoverEvent().value();
+        assertEquals("nested done", textContent(nestedHover));
+        assertEquals(Arrays.asList("outer %key%", "show %key%", "Entity %key%", "nested %key%",
+                "child %key%"), calls);
+    }
+
+    @Test
+    void relationalReplacementKeepsItsStringCallbackAndUnresolvedBehavior() {
+        final RelationalExactReplacer replacer = new RelationalExactReplacer();
+        final RelationalExpansion expansion = new RelationalExpansion() {
+            @Override
+            public String onPlaceholderRequest(final org.bukkit.entity.Player one,
+                                               final org.bukkit.entity.Player two, final String params) {
+                return "relation:" + params;
+            }
+        };
+        final Component result = Component.text("%rel_relation_name% / %rel_missing_name%")
+                .replaceText(config -> config.match(PlaceholderAPI.RELATIONAL_PLACEHOLDER_PATTERN)
+                        .replacement((match, builder) -> builder.content(replacer.apply(match.group(2), null,
+                                null, identifier -> "relation".equals(identifier) ? expansion : null))));
+
+        assertEquals("relation:name / %rel_missing_name%", textContent(result));
     }
 
     @Test
@@ -400,6 +455,29 @@ class PAPIComponentsTest {
         @Override
         public String getVersion() {
             return "1";
+        }
+    }
+
+    private static class RelationalExpansion extends PlaceholderExpansion implements Relational {
+        @Override
+        public String getIdentifier() {
+            return "relation";
+        }
+
+        @Override
+        public String getAuthor() {
+            return "test";
+        }
+
+        @Override
+        public String getVersion() {
+            return "1";
+        }
+
+        @Override
+        public String onPlaceholderRequest(final org.bukkit.entity.Player one,
+                                           final org.bukkit.entity.Player two, final String params) {
+            return null;
         }
     }
 }
