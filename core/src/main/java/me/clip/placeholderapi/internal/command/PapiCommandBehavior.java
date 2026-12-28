@@ -599,9 +599,13 @@ public final class PapiCommandBehavior {
                                                               final CloudExpansion expansion, final CloudVersion version) {
         return (value, failure) -> {
             if (callback == null) return;
-            callback.complete(failure == null ? result(Code.ASYNC_SUCCESS, command, null,
-                    new TransferCompletion(expansion, version, value))
-                    : result(Code.ASYNC_FAILURE, command, failure.getMessage(), expansion));
+            if (failure == null && value != null) {
+                callback.complete(result(Code.ASYNC_SUCCESS, command, null,
+                        new TransferCompletion(expansion, version, value)));
+            } else {
+                callback.complete(result(Code.ASYNC_FAILURE, command,
+                        failure == null ? "Transfer completed without a file" : failure.getMessage(), expansion));
+            }
         };
     }
 

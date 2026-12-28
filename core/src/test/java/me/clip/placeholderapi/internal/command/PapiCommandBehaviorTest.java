@@ -76,6 +76,24 @@ class PapiCommandBehaviorTest {
         assertEquals(Collections.singletonList("Demo"), names(selected));
         assertEquals(PapiCommandBehavior.Code.NO_UPDATES, PapiCommandBehavior.execute("ecloud", "update",
                 Collections.singletonList("other"), capabilities(true, true, true, true), ops, transfer(), null).getCode());
+
+        final List<PapiCommandBehavior.Outcome> completed = new ArrayList<>();
+        final PapiCommandBehavior.CloudTransfer missingFile = new PapiCommandBehavior.CloudTransfer() {
+            @Override public void download(final PapiCommandBehavior.CloudExpansion expansion,
+                                           final PapiCommandBehavior.CloudVersion version,
+                                           final PapiCommandBehavior.Callback<PapiCommandBehavior.TransferResult> callback) {
+                callback.complete(null, null);
+            }
+            @Override public void update(final PapiCommandBehavior.CloudExpansion expansion,
+                                         final PapiCommandBehavior.CloudVersion version,
+                                         final PapiCommandBehavior.Callback<PapiCommandBehavior.TransferResult> callback) {
+                callback.complete(null, null);
+            }
+        };
+        assertEquals(PapiCommandBehavior.Code.PENDING, PapiCommandBehavior.execute("ecloud", "download",
+                Collections.singletonList("Demo"), capabilities(true, true, true, true), ops, missingFile, completed::add).getCode());
+        assertEquals(PapiCommandBehavior.Code.ASYNC_FAILURE, completed.get(0).getCode());
+        assertEquals("Transfer completed without a file", completed.get(0).getDetail());
     }
 
     @Test
