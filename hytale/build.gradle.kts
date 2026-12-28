@@ -8,8 +8,9 @@ plugins {
 }
 
 group = "at.helpch"
-version = "1.0.9-DEV-${System.getProperty("BUILD_NUMBER", "local")}"
+version = "1.0.9-DEV-${providers.systemProperty("BUILD_NUMBER").orElse("local").get()}"
 description = "An awesome placeholder provider!"
+val hytaleBuildVersion = version.toString()
 
 repositories {
     mavenCentral()
@@ -17,6 +18,7 @@ repositories {
 }
 
 java {
+    toolchain.languageVersion.set(JavaLanguageVersion.of(25))
     sourceCompatibility = JavaVersion.VERSION_21
     targetCompatibility = JavaVersion.VERSION_21
     withJavadocJar()
@@ -38,13 +40,15 @@ val coreOutput = coreMain.output
 
 sourceSets.main {
     java.setSrcDirs(listOf("src/main/java", "src/full/java"))
+    resources.exclude("manifest.json")
     compileClasspath += coreOutput
     runtimeClasspath += coreOutput
 }
 
-val curseforge by sourceSets.creating {
+val curseforge = sourceSets.create("curseforge") {
     java.setSrcDirs(listOf("src/main/java", "src/curseforge/java"))
     resources.srcDir("src/main/resources")
+    resources.exclude("manifest.json")
     compileClasspath += coreOutput
     runtimeClasspath += coreOutput
 }
@@ -81,6 +85,7 @@ tasks.named<Jar>("jar") {
 
 tasks.named<Jar>("sourcesJar") {
     from(coreMain.allSource)
+    from("src/main/resources/manifest.json")
     duplicatesStrategy = DuplicatesStrategy.EXCLUDE
 }
 
@@ -89,23 +94,23 @@ tasks.named<Javadoc>("javadoc") {
     isFailOnError = false
 }
 
-tasks.test {
+tasks.named<Test>("test") {
     useJUnitPlatform()
     systemProperty("java.util.logging.manager", "com.hypixel.hytale.logger.backend.HytaleLogManager")
 }
 
 tasks.named<ProcessResources>("processResources") {
-    inputs.property("version", project.version.toString())
+    inputs.property("version", hytaleBuildVersion)
     inputs.property("serverVersion", hytaleServerVersion)
-    filesMatching("manifest.json") {
-        expand("version" to project.version, "serverVersion" to hytaleServerVersion)
+    from("src/main/resources/manifest.json") {
+        expand("version" to hytaleBuildVersion, "serverVersion" to hytaleServerVersion)
     }
 }
 
 tasks.named<ProcessResources>(curseforge.processResourcesTaskName) {
     inputs.property("version", curseForgeVersion)
     inputs.property("serverVersion", hytaleServerVersion)
-    filesMatching("manifest.json") {
+    from("src/main/resources/manifest.json") {
         expand("version" to curseForgeVersion, "serverVersion" to hytaleServerVersion)
     }
 }
@@ -117,14 +122,13 @@ tasks.named<ShadowJar>("shadowJar") {
     archiveClassifier.set("hytale")
     from(sourceSets.main.get().output)
     from(coreOutput)
-    configurations.set(setOf(project.configurations.getByName("runtimeClasspath")))
     relocate("me.clip.placeholderapi.internal.core", "at.helpch.placeholderapi.internal.core")
     relocate("me.clip.placeholderapi.internal.command", "at.helpch.placeholderapi.internal.command")
     relocate("org.yaml.snakeyaml", "at.helpch.placeholderapi.libs.yaml")
     exclude("META-INF/versions/**")
 }
 
-val curseforgeJar by tasks.registering(ShadowJar::class) {
+val curseforgeJar = tasks.register<ShadowJar>("curseforgeJar") {
     dependsOn(tasks.named(curseforge.classesTaskName), ":core:classes")
     archiveBaseName.set("PlaceholderAPI")
     archiveVersion.set(curseForgeVersion)
@@ -147,6 +151,6 @@ publishing {
     }
 }
 
-tasks.assemble {
+tasks.named("assemble") {
     dependsOn(curseforgeJar)
 }

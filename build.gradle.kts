@@ -5,15 +5,15 @@ plugins {
     `maven-publish`
 //    id("com.github.hierynomus.license") version "0.16.1"
     id("com.gradleup.shadow") version "9.3.1"
-    id("me.champeau.jmh") version "0.7.2"
+    id("me.champeau.jmh") version "0.7.4"
 }
 
 group = "me.clip"
-version = "2.12.4-DEV-${System.getProperty("BUILD_NUMBER")}"
+version = "2.12.4-DEV-${providers.systemProperty("BUILD_NUMBER").orNull}"
 
 description = "An awesome placeholder provider!"
 
-val paper by sourceSets.creating {
+val paper = sourceSets.create("paper") {
     java.srcDir("src/paper/java")
     java.srcDir("src/nativeComponent/java")
 
@@ -31,7 +31,6 @@ repositories {
     maven("https://oss.sonatype.org/content/repositories/snapshots/")
 
     mavenCentral()
-    mavenLocal()
 
     maven("https://repo.codemc.org/repository/maven-public/")
     maven("https://hub.spigotmc.org/nexus/content/repositories/snapshots/")
@@ -58,6 +57,7 @@ dependencies {
 }
 
 java {
+    toolchain.languageVersion.set(JavaLanguageVersion.of(25))
     sourceCompatibility = JavaVersion.VERSION_1_8
     targetCompatibility = JavaVersion.VERSION_1_8
 
@@ -67,27 +67,22 @@ java {
     disableAutoTargetJvm()
 }
 
-val javaComponent: SoftwareComponent = components["java"]
+val buildVersion = version.toString()
 
 tasks {
-    processResources {
-        eachFile { expand("version" to project.version) }
+    named<ProcessResources>("processResources") {
+        inputs.property("version", buildVersion)
+        expand("version" to buildVersion)
     }
 
-    build {
-        dependsOn(named("shadowJar"))
+    named("build") {
+        dependsOn(named("paperShadowJar"))
     }
 
-    register<JavaCompile>("compilePaper") {
-        source = paper.java
-        classpath = paper.compileClasspath
-        destinationDirectory.set(layout.buildDirectory.dir("classes/java/paper"))
-        options.encoding = "UTF-8"
-        options.release = 8
-    }
+    val compilePaper = named<JavaCompile>(paper.compileJavaTaskName)
 
-    val plainJar by registering(Jar::class) {
-        dependsOn("compilePaper")
+    val plainJar = register<Jar>("plainJar") {
+        dependsOn(compilePaper)
         dependsOn(":core:jar")
 
         archiveClassifier.set("plain")
@@ -96,7 +91,8 @@ tasks {
         from(project(":core").tasks.named<Jar>("jar").map { zipTree(it.archiveFile) })
     }
 
-    val combinedSourcesJar by registering(Jar::class) {
+    val combinedSourcesJar = register<Jar>("combinedSourcesJar") {
+        destinationDirectory.set(layout.buildDirectory.dir("publication-artifacts"))
         archiveClassifier.set("sources")
         from(sourceSets.main.get().allSource)
         from(paper.allSource)
@@ -105,7 +101,7 @@ tasks {
         duplicatesStrategy = DuplicatesStrategy.EXCLUDE
     }
 
-    val combinedJavadoc by registering(Javadoc::class) {
+    val combinedJavadoc = register<Javadoc>("combinedJavadoc") {
         isFailOnError = false
 
         source = sourceSets.main.get().allJava + paper.allJava
@@ -118,48 +114,55 @@ tasks {
         }
     }
 
-    val combinedJavadocJar by registering(Jar::class) {
+    val combinedJavadocJar = register<Jar>("combinedJavadocJar") {
+        destinationDirectory.set(layout.buildDirectory.dir("publication-artifacts"))
         archiveClassifier.set("javadoc")
         dependsOn(combinedJavadoc)
-        from(combinedJavadoc.get().destinationDir)
+        from(combinedJavadoc.map { it.destinationDirectory })
     }
 
-    withType<JavaCompile> {
+    named<Jar>("jar") {
+        enabled = false
+    }
+
+    withType<JavaCompile>().configureEach {
         options.encoding = "UTF-8"
         options.release = 8
     }
 
     named<JavaCompile>("compileTestJava") {
-        dependsOn("compilePaper")
+        dependsOn(compilePaper)
     }
 
-    withType<ShadowJar> {
-        configurations = listOf(project.configurations.runtimeClasspath.get())
-
+    withType<ShadowJar>().configureEach {
         from(sourceSets.main.get().output)
 
-        archiveClassifier.set("")
+        archiveClassifier.set("shaded")
+        destinationDirectory.set(layout.buildDirectory.dir("intermediates/shadow"))
 
         relocate("org.bstats", "me.clip.placeholderapi.metrics")
         relocate("net.kyori", "me.clip.placeholderapi.libs.kyori")
 
         exclude("META-INF/versions/**")
 
-        dependsOn("compilePaper")
-
-        doLast {
-            val paperDir = layout.buildDirectory.dir("classes/java/paper").get().asFile
-            val jarFile = archiveFile.get().asFile
-
-            ant.invokeMethod("zip", mapOf(
-                "destfile" to jarFile,
-                "update" to "true",
-                "basedir" to paperDir
-            ))
-        }
+        dependsOn(compilePaper)
     }
 
-    test {
+    val shadowJar = named<ShadowJar>("shadowJar")
+    val paperShadowJar = register<Jar>("paperShadowJar") {
+        archiveBaseName.set("PlaceholderAPI")
+        archiveVersion.set(buildVersion)
+        archiveClassifier.set("")
+        manifest.attributes["Multi-Release"] = "true"
+        from(shadowJar.map { zipTree(it.archiveFile) })
+        from(paper.output)
+        dependsOn(shadowJar, compilePaper)
+    }
+    shadowJar.configure {
+        finalizedBy(paperShadowJar)
+    }
+
+    named<Test>("test") {
         useJUnitPlatform()
     }
 
@@ -199,7 +202,9 @@ tasks {
         }
     }
 
-    publish.get().setDependsOn(listOf(build.get()))
+    named("publish") {
+        dependsOn(named("build"))
+    }
 }
 
 configurations {

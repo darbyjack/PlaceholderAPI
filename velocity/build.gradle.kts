@@ -5,6 +5,7 @@ plugins {
 
 group = "me.clip"
 version = rootProject.version
+val velocityBuildVersion = version.toString()
 
 repositories {
     mavenCentral()
@@ -36,24 +37,22 @@ tasks.withType<JavaCompile>().configureEach {
 
 tasks.withType<com.github.jengelman.gradle.plugins.shadow.tasks.ShadowJar>().configureEach {
     archiveClassifier.set("")
-    configurations = listOf(project.configurations.runtimeClasspath.get())
     manifest.attributes["Implementation-Version"] = project.version
 }
 
-tasks.jar {
+tasks.named<Jar>("jar") {
     archiveClassifier.set("plain")
 }
 
-tasks.test {
+tasks.named<Test>("test") {
     useJUnitPlatform()
 }
 
-tasks.processResources {
-    filesMatching("velocity-plugin.json") {
-        expand("version" to project.version)
-    }
+tasks.named<ProcessResources>("processResources") {
+    inputs.property("version", velocityBuildVersion)
+    expand("version" to velocityBuildVersion)
 }
 
-tasks.assemble {
-    dependsOn(tasks.shadowJar)
+tasks.named("assemble") {
+    dependsOn(tasks.named("shadowJar"))
 }
