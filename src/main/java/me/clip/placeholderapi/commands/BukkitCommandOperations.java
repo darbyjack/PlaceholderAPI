@@ -3,6 +3,7 @@ package me.clip.placeholderapi.commands;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.io.File;
 import me.clip.placeholderapi.PlaceholderAPI;
 import me.clip.placeholderapi.PlaceholderAPIPlugin;
 import me.clip.placeholderapi.expansion.PlaceholderExpansion;
@@ -25,8 +26,15 @@ public final class BukkitCommandOperations implements PapiCommandBehavior.Operat
         for (final PlaceholderExpansion e : plugin.getLocalExpansionManager().getExpansions()) values.add(new PapiCommandBehavior.Expansion(e.getIdentifier(), e.getName(), e.getAuthor(), e.getVersion(), e.getRequiredPlugin(), e.isRegistered(), e.getPlaceholders()));
         return values;
     }
-    @Override public List<String> expansionFiles() { return Collections.emptyList(); }
-    @Override public boolean unregister(final String id) { for (final PlaceholderExpansion e : plugin.getLocalExpansionManager().getExpansions()) if (e.getIdentifier().equalsIgnoreCase(id)) return plugin.getLocalExpansionManager().unregister(e); return false; }
+    @Override public List<String> expansionFiles() {
+        final File[] files = plugin.getLocalExpansionManager().getExpansionsFolder()
+                .listFiles((directory, name) -> name.endsWith(".jar"));
+        if (files == null) return Collections.emptyList();
+        final List<String> names = new ArrayList<>();
+        for (final File file : files) names.add(file.getName());
+        return names;
+    }
+    @Override public boolean unregister(final String id) { return plugin.getLocalExpansionManager().getExpansions().stream().anyMatch(e -> e.getIdentifier().equalsIgnoreCase(id)); }
     @Override public boolean reloadConfiguration(final boolean safetyCheck) { return false; }
     @Override public PapiCommandBehavior.PlayerRef senderPlayer() { return sender instanceof Player ? ref((Player) sender) : null; }
     @Override public PapiCommandBehavior.PlayerRef resolvePlayer(final String name) { final Player p = Bukkit.getPlayerExact(name); return p == null ? null : ref(p); }
@@ -36,8 +44,8 @@ public final class BukkitCommandOperations implements PapiCommandBehavior.Operat
     @Override public void sendParsed(final PapiCommandBehavior.ParseMode mode, final String text) { sender.sendMessage(text); }
     @Override public void postDump(final String dump, final PapiCommandBehavior.Callback<String> callback) { callback.complete(null, new UnsupportedOperationException()); }
     @Override public void registerFile(final String file, final PapiCommandBehavior.ExecutionPolicy policy, final PapiCommandBehavior.Callback<PapiCommandBehavior.Expansion> callback) { callback.complete(null, new UnsupportedOperationException()); }
-    @Override public void clearCloudCache() { plugin.getCloudExpansionManager().clean(); }
-    @Override public void refreshCloud() { plugin.getCloudExpansionManager().load(); }
+    @Override public void clearCloudCache() { }
+    @Override public void refreshCloud() { }
     @Override public PapiCommandBehavior.CloudSnapshot cloudSnapshot() {
         final List<PapiCommandBehavior.CloudExpansion> values = new ArrayList<>();
         for (final me.clip.placeholderapi.expansion.cloud.CloudExpansion e : plugin.getCloudExpansionManager().getCloudExpansions().values()) {

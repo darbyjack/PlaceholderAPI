@@ -44,6 +44,7 @@ import me.clip.placeholderapi.commands.impl.local.CommandReload;
 import me.clip.placeholderapi.commands.impl.local.CommandVersion;
 import me.clip.placeholderapi.internal.command.CommandCatalog;
 import me.clip.placeholderapi.internal.command.PlaceholderCommandCatalogs;
+import me.clip.placeholderapi.internal.command.PapiCommandBehavior;
 import me.clip.placeholderapi.util.Msg;
 import org.bukkit.command.Command;
 import org.bukkit.command.CommandExecutor;
@@ -53,6 +54,14 @@ import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Unmodifiable;
 
 public final class PlaceholderCommandRouter implements CommandExecutor, TabCompleter {
+    private static final PapiCommandBehavior.CloudTransfer DECISION_ONLY_TRANSFER = new PapiCommandBehavior.CloudTransfer() {
+        @Override public void download(final PapiCommandBehavior.CloudExpansion expansion,
+                                       final PapiCommandBehavior.CloudVersion version,
+                                       final PapiCommandBehavior.Callback<PapiCommandBehavior.TransferResult> callback) { }
+        @Override public void update(final PapiCommandBehavior.CloudExpansion expansion,
+                                     final PapiCommandBehavior.CloudVersion version,
+                                     final PapiCommandBehavior.Callback<PapiCommandBehavior.TransferResult> callback) { }
+    };
 
     @Unmodifiable
     private static final List<PlaceholderCommand> COMMANDS = ImmutableList.of(new CommandHelp(),
@@ -71,13 +80,20 @@ public final class PlaceholderCommandRouter implements CommandExecutor, TabCompl
 
     @NotNull
     private final PlaceholderAPIPlugin plugin;
+    private final PapiCommandBehavior.Operations testOperations;
     @NotNull
     @Unmodifiable
     private final Map<String, PlaceholderCommand> commands;
 
 
     public PlaceholderCommandRouter(@NotNull final PlaceholderAPIPlugin plugin) {
+        this(plugin, null);
+    }
+
+    PlaceholderCommandRouter(@NotNull final PlaceholderAPIPlugin plugin,
+                             final PapiCommandBehavior.Operations operations) {
         this.plugin = plugin;
+        this.testOperations = operations;
 
         final ImmutableMap.Builder<String, PlaceholderCommand> commands = ImmutableMap.builder();
 
@@ -109,13 +125,21 @@ public final class PlaceholderCommandRouter implements CommandExecutor, TabCompl
             return true;
         }
 
-        final CommandCatalog.Command definition = COMMAND_CATALOG.find(search);
-        final boolean allowed = definition == null
-                ? target.getPermission() == null || target.getPermission().isEmpty()
-                || sender.hasPermission(target.getPermission())
-                : definition.isAllowed(CommandCatalog.Profile.BUKKIT, sender::hasPermission);
-        if (!allowed) {
+        final List<String> parameters = Arrays.asList(Arrays.copyOfRange(args, 1, args.length));
+        final boolean parseCommand = "parse".equals(search) || "bcparse".equals(search)
+                || "parserel".equals(search) || "cmdparse".equals(search);
+        if (parseCommand && !capabilities(sender).allowed(COMMAND_CATALOG, search)) {
             Msg.msg(sender, "&cYou do not have permission to do this!");
+            return true;
+        }
+        final PapiCommandBehavior.Outcome outcome = parseCommand ? null : "ecloud".equals(search)
+                ? executeCloud(parameters, sender) : execute(search, search, parameters, sender);
+        if (outcome != null && outcome.getCode() == PapiCommandBehavior.Code.DENIED) {
+            Msg.msg(sender, "&cYou do not have permission to do this!");
+            return true;
+        }
+        if (outcome != null && outcome.getCode() == PapiCommandBehavior.Code.UNKNOWN_COMMAND) {
+            Msg.msg(sender, "&cUnknown command &7" + outcome.getCommand());
             return true;
         }
 
@@ -134,17 +158,15 @@ public final class PlaceholderCommandRouter implements CommandExecutor, TabCompl
             final PlaceholderCommand target = this.commands.get(args[0].toLowerCase(Locale.ROOT));
 
             if (target != null) {
-                final CommandCatalog.Command definition = COMMAND_CATALOG.find(args[0]);
-                final boolean allowed = definition == null
-                        ? target.getPermission() == null || target.getPermission().isEmpty()
-                        || sender.hasPermission(target.getPermission())
-                        : definition.isAllowed(CommandCatalog.Profile.BUKKIT, sender::hasPermission);
-                if (!allowed) {
+                if ("ecloud".equalsIgnoreCase(args[0])) {
+                    final boolean completingChild = args.length == 2;
+                    suggestions.addAll(PapiCommandBehavior.complete("ecloud", completingChild ? "" : args[1],
+                            Arrays.asList(Arrays.copyOfRange(args, completingChild ? 1 : 2, args.length)),
+                            capabilities(sender), operations(sender)));
                     return suggestions;
                 }
-
-                target.complete(plugin, sender, args[0].toLowerCase(Locale.ROOT),
-                        Arrays.asList(Arrays.copyOfRange(args, 1, args.length)), suggestions);
+                suggestions.addAll(PapiCommandBehavior.complete(args[0], args[0],
+                        Arrays.asList(Arrays.copyOfRange(args, 1, args.length)), capabilities(sender), operations(sender)));
             }
 
             return suggestions;
@@ -154,6 +176,29 @@ public final class PlaceholderCommandRouter implements CommandExecutor, TabCompl
                 args.length == 0 ? null : args[0], sender::hasPermission));
 
         return suggestions;
+    }
+
+    private PapiCommandBehavior.Outcome execute(final String command, final String alias,
+                                                final List<String> arguments, final CommandSender sender) {
+        return PapiCommandBehavior.execute(command, alias, arguments, capabilities(sender), operations(sender), null, null);
+    }
+
+    private PapiCommandBehavior.Outcome executeCloud(final List<String> arguments, final CommandSender sender) {
+        final String child = arguments.isEmpty() ? "" : arguments.get(0);
+        return PapiCommandBehavior.execute("ecloud", child,
+                arguments.isEmpty() ? Collections.<String>emptyList() : arguments.subList(1, arguments.size()),
+                capabilities(sender), operations(sender), DECISION_ONLY_TRANSFER, null);
+    }
+
+    private PapiCommandBehavior.Operations operations(final CommandSender sender) {
+        return testOperations == null ? new BukkitCommandOperations(plugin, sender) : testOperations;
+    }
+
+    private PapiCommandBehavior.Capabilities capabilities(final CommandSender sender) {
+        final boolean enabled = testOperations != null || plugin != null && plugin.getPlaceholderAPIConfig().isCloudEnabled();
+        final boolean data = testOperations != null || plugin != null && !plugin.getCloudExpansionManager().isEmpty();
+        return new PapiCommandBehavior.Capabilities(CommandCatalog.Profile.BUKKIT, true, true,
+                sender instanceof org.bukkit.entity.Player, enabled, data, sender::hasPermission, null);
     }
 
 }

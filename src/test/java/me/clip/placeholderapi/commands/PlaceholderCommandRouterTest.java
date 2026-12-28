@@ -23,10 +23,15 @@ package me.clip.placeholderapi.commands;
 import org.bukkit.command.Command;
 import org.bukkit.command.CommandSender;
 import org.junit.jupiter.api.Test;
+import me.clip.placeholderapi.internal.command.PapiCommandBehavior;
 
 import java.lang.reflect.Proxy;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.HashSet;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -48,6 +53,15 @@ class PlaceholderCommandRouterTest {
     }
 
     @Test
+    void helpDispatchStillUsesTheNativeBukkitPresentation() {
+        final List<String> messages = new ArrayList<>();
+        final PlaceholderCommandRouter router = new PlaceholderCommandRouter(null, new FakeOperations());
+        assertTrue(router.onCommand(sender(Collections.singleton("placeholderapi.help"), messages),
+                new TestCommand(), "papi", new String[]{"help"}));
+        assertTrue(messages.get(0).startsWith("§b§lPlaceholderAPI §8- §7Help Menu §8- §7(§funknown§7)"));
+    }
+
+    @Test
     void filtersRootCompletionsByPermissionAndCaseInsensitivePrefix() {
         final PlaceholderCommandRouter router = new PlaceholderCommandRouter(null);
         final List<String> suggestions = router.onTabComplete(sender(true, new ArrayList<>()),
@@ -59,11 +73,47 @@ class PlaceholderCommandRouterTest {
                 new TestCommand(), "papi", new String[]{"PA"}).isEmpty());
     }
 
+    @Test
+    void dispatchUsesSharedPermissionBeforeUnknownEcloudChild() {
+        final List<String> messages = new ArrayList<>();
+        final PlaceholderCommandRouter router = new PlaceholderCommandRouter(null, new FakeOperations());
+        router.onCommand(sender(Collections.singleton("placeholderapi.ecloud.info"), messages),
+                new TestCommand(), "papi", new String[]{"ecloud", "mystery"});
+        assertEquals("§cYou do not have permission to do this!", messages.get(0));
+
+        messages.clear();
+        router.onCommand(sender(Collections.singleton("placeholderapi.ecloud"), messages),
+                new TestCommand(), "papi", new String[]{"ecloud", "mystery"});
+        assertEquals("§cUnknown command §7ecloud mystery", messages.get(0));
+    }
+
+    @Test
+    void routesParseAndEcloudCompletionThroughSharedBehavior() {
+        final PlaceholderCommandRouter router = new PlaceholderCommandRouter(null, new FakeOperations());
+        final Command command = new TestCommand();
+        final CommandSender allowed = sender(new HashSet<>(Arrays.asList("placeholderapi.parse", "placeholderapi.ecloud")), new ArrayList<>());
+
+        assertEquals(Arrays.asList("%demo_one%", "%demo_two%"), router.onTabComplete(allowed, command, "papi",
+                new String[]{"parse", "Alex", "%demo_"}));
+        assertEquals(Collections.singletonList("Sam"), router.onTabComplete(allowed, command, "papi",
+                new String[]{"parserel", "Alex", "S"}));
+        assertEquals(Collections.singletonList("info"), router.onTabComplete(allowed, command, "papi",
+                new String[]{"ecloud", "in"}));
+        assertEquals(Collections.singletonList("Demo_Cloud"), router.onTabComplete(allowed, command, "papi",
+                new String[]{"ecloud", "info", "D"}));
+    }
+
     private static CommandSender sender(final boolean permission, final List<String> messages) {
+        return sender(permission ? Collections.singleton("placeholderapi.*") : Collections.<String>emptySet(), messages);
+    }
+
+    private static CommandSender sender(final java.util.Set<String> permissions, final List<String> messages) {
         return (CommandSender) Proxy.newProxyInstance(CommandSender.class.getClassLoader(),
                 new Class<?>[]{CommandSender.class}, (proxy, method, arguments) -> {
                     if (method.getName().equals("hasPermission")) {
-                        return permission;
+                        final String requested = String.valueOf(arguments[0]);
+                        return permissions.contains(requested) || permissions.contains("placeholderapi.*")
+                                || permissions.contains("placeholderapi.ecloud") && requested.startsWith("placeholderapi.ecloud.");
                     }
                     if (method.getName().equals("sendMessage")) {
                         messages.add((String) arguments[0]);
@@ -77,6 +127,31 @@ class PlaceholderCommandRouterTest {
                     }
                     return null;
                 });
+    }
+
+    private static final class FakeOperations implements PapiCommandBehavior.Operations {
+        @Override public PapiCommandBehavior.PluginInfo pluginInfo() { return new PapiCommandBehavior.PluginInfo("test", "Bukkit", "server", "8"); }
+        @Override public List<PapiCommandBehavior.Expansion> localExpansions() { return Collections.singletonList(new PapiCommandBehavior.Expansion("demo", "Demo", "Author", "1", null, true, Arrays.asList("%demo_one%", "%demo_two%"))); }
+        @Override public List<String> expansionFiles() { return Collections.emptyList(); }
+        @Override public boolean unregister(final String id) { return false; }
+        @Override public boolean reloadConfiguration(final boolean safetyCheck) { return false; }
+        @Override public PapiCommandBehavior.PlayerRef senderPlayer() { return null; }
+        @Override public PapiCommandBehavior.PlayerRef resolvePlayer(final String name) { return new PapiCommandBehavior.PlayerRef() { public String getName() { return name; } public boolean isOnline() { return true; } }; }
+        @Override public List<String> onlinePlayerNames() { return Arrays.asList("Alex", "Sam"); }
+        @Override public String parsePlaceholders(final PapiCommandBehavior.PlayerRef player, final String message, final PapiCommandBehavior.ExecutionPolicy policy) { return message; }
+        @Override public String parseRelational(final PapiCommandBehavior.PlayerRef first, final PapiCommandBehavior.PlayerRef second, final String message, final PapiCommandBehavior.ExecutionPolicy policy) { return message; }
+        @Override public void sendParsed(final PapiCommandBehavior.ParseMode mode, final String text) { }
+        @Override public void postDump(final String dump, final PapiCommandBehavior.Callback<String> callback) { }
+        @Override public void registerFile(final String fileName, final PapiCommandBehavior.ExecutionPolicy policy, final PapiCommandBehavior.Callback<PapiCommandBehavior.Expansion> callback) { }
+        @Override public void clearCloudCache() { }
+        @Override public void refreshCloud() { }
+        @Override public PapiCommandBehavior.CloudSnapshot cloudSnapshot() {
+            final PapiCommandBehavior.CloudVersion version = new PapiCommandBehavior.CloudVersion("1", "notes", "url", true);
+            final PapiCommandBehavior.CloudExpansion expansion = new PapiCommandBehavior.CloudExpansion("Demo Cloud", "Author", "1", "today", false, false, Collections.<String>emptyList(), Collections.singletonList(version));
+            return new PapiCommandBehavior.CloudSnapshot(Collections.singletonList(expansion), Collections.singleton("Author"));
+        }
+        @Override public void broadcast(final String text) { }
+        @Override public void dispatch(final String command) { }
     }
 
     private static final class TestCommand extends Command {
