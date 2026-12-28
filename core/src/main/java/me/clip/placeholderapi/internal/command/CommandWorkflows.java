@@ -21,17 +21,6 @@ import java.util.Locale;
 public final class CommandWorkflows {
     private CommandWorkflows() { }
 
-    /** Returns the requested argument or an adapter-neutral validation outcome. */
-    public static Argument required(final String command, final List<String> arguments,
-                                    final int index, final String usage) {
-        if (index < 0) throw new IllegalArgumentException("index must be non-negative");
-        if (arguments == null || index >= arguments.size() || arguments.get(index) == null
-                || arguments.get(index).trim().isEmpty()) {
-            return new Argument(null, CommandOutcome.invalid(command, usage));
-        }
-        return new Argument(arguments.get(index), null);
-    }
-
     /** Case-insensitive prefix filtering that preserves source order and spelling. */
     public static List<String> suggestions(final Iterable<String> values, final String prefix) {
         final String filter = prefix == null ? "" : prefix.toLowerCase(Locale.ROOT);
@@ -49,14 +38,5 @@ public final class CommandWorkflows {
         final int start = page * pageSize;
         if (start >= values.size()) return Collections.emptyList();
         return Collections.unmodifiableList(new ArrayList<>(values.subList(start, Math.min(values.size(), start + pageSize))));
-    }
-
-    public static final class Argument {
-        private final String value;
-        private final CommandOutcome failure;
-        private Argument(final String value, final CommandOutcome failure) { this.value = value; this.failure = failure; }
-        public boolean isPresent() { return failure == null; }
-        public String getValue() { return value; }
-        public CommandOutcome getFailure() { return failure; }
     }
 }

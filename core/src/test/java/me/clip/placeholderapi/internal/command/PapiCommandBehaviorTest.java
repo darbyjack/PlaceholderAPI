@@ -1,10 +1,4 @@
-/*
- * This file is part of PlaceholderAPI
- *
- * PlaceholderAPI
- * Copyright (c) 2015 - 2026 PlaceholderAPI Team
- */
-
+/* This file is part of PlaceholderAPI, licensed under GPL-3.0-or-later. */
 package me.clip.placeholderapi.internal.command;
 
 import org.junit.jupiter.api.Test;
@@ -12,179 +6,186 @@ import org.junit.jupiter.api.Test;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.Comparator;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class PapiCommandBehaviorTest {
-    private final FakeOperations operations = new FakeOperations();
+    private final FakeOperations ops = new FakeOperations();
 
     @Test
-    void localCommandsRouteThroughTypedOperationsAndValidateArguments() {
-        assertEquals("info:exp", execute("info", "info", "exp").getData());
-        assertEquals("unregister:exp", execute("unregister", "unregister", "exp").getData());
-        assertEquals("register:file.jar", execute("register", "register", "file.jar").getData());
-        assertEquals(PapiCommandBehavior.Code.OK, execute("reload", "reload").getCode());
-        assertEquals("version", execute("version", "version").getData());
-        assertEquals("help", execute("help", "help").getData());
-        assertEquals("list", execute("list", "list").getData());
-        assertEquals("dump", execute("dump", "dump").getData());
-
-        final PapiCommandBehavior.Outcome missing = execute("info", "info");
-        assertEquals(PapiCommandBehavior.Code.INVALID_ARGUMENTS, missing.getCode());
-        assertEquals("info <expansion>", missing.getDetail());
+    void routesAndValidatesLocalCommandsWithCoreLookups() {
+        assertEquals("beta", data(exec("info", "info", "BETA"), PapiCommandBehavior.Expansion.class).getIdentifier());
+        assertEquals(PapiCommandBehavior.Code.TARGET_NOT_FOUND, exec("info", "info", "missing").getCode());
+        @SuppressWarnings("unchecked") final List<PapiCommandBehavior.Expansion> list =
+                (List<PapiCommandBehavior.Expansion>) exec("list", "list").getData();
+        assertEquals(Arrays.asList("alpha", "beta"), Arrays.asList(list.get(0).getIdentifier(), list.get(1).getIdentifier()));
+        assertEquals(PapiCommandBehavior.Code.INVALID_ARGUMENTS, exec("register", "register").getCode());
+        assertEquals(PapiCommandBehavior.Code.OK, exec("reload", "reload").getCode());
+        ops.reloadAllowed = false;
+        assertEquals(PapiCommandBehavior.Code.RELOAD_BLOCKED, exec("reload", "reload").getCode());
+        assertTrue(exec("help", "help").getData() instanceof PapiCommandBehavior.Help);
     }
 
     @Test
-    void parseAliasesChooseModesAndPreserveWholeMessage() {
-        assertEquals("MESSAGE:[me]:hello world", execute("parse", "parse", "me", "hello", "world").getData());
-        assertEquals("BROADCAST:[--null]:hello world",
-                execute("bcparse", "bcparse", "--null", "hello", "world").getData());
-        assertEquals("COMMAND:[Alex]:/say hello", execute("cmdparse", "cmdparse", "Alex", "/say", "hello").getData());
-        assertEquals("RELATIONAL:[Alex, Sam]:hello there",
-                execute("parserel", "parserel", "Alex", "Sam", "hello", "there").getData());
-        final PapiCommandBehavior.Outcome playerRequired = PapiCommandBehavior.execute("parse", "parse",
-                Arrays.asList("me", "hi"), capabilities(false, true, true, true), operations);
-        assertEquals(PapiCommandBehavior.Code.PLAYER_REQUIRED, playerRequired.getCode());
+    void parseAliasesResolveTargetsAndSelectSharedMode() {
+        assertEquals(PapiCommandBehavior.ParseMode.BROADCAST,
+                data(exec("bcparse", "bcparse", "--null", "hello", "world"), PapiCommandBehavior.ParseResult.class).getMode());
+        assertEquals(PapiCommandBehavior.ParseMode.RELATIONAL,
+                data(exec("parserel", "parserel", "Alex", "Sam", "hello"), PapiCommandBehavior.ParseResult.class).getMode());
+        assertEquals(PapiCommandBehavior.Code.PLAYER_REQUIRED,
+                PapiCommandBehavior.execute("parse", "parse", Arrays.asList("me", "hi"),
+                        capabilities(false, true, true, true), ops, null, null).getCode());
     }
 
     @Test
-    void cloudGatesAndTransferCapabilityAreSharedDecisions() {
-        assertEquals(PapiCommandBehavior.Code.CLOUD_DISABLED,
+    void cloudInfoStatusAndListAreDerivedFromTypedSnapshot() {
+        final PapiCommandBehavior.CloudStatus status = data(
                 PapiCommandBehavior.execute("ecloud", "status", Collections.<String>emptyList(),
-                        capabilities(true, true, true, false), operations).getCode());
-        assertEquals(PapiCommandBehavior.Code.CLOUD_DATA_UNAVAILABLE,
-                PapiCommandBehavior.execute("ecloud", "status", Collections.<String>emptyList(),
-                        capabilities(true, true, false, true), operations).getCode());
-        assertEquals("refresh", PapiCommandBehavior.execute("ecloud", "refresh", Collections.<String>emptyList(),
-                capabilities(true, true, false, true), operations).getData());
-        assertEquals(PapiCommandBehavior.Code.TRANSFER_UNAVAILABLE,
-                PapiCommandBehavior.execute("ecloud", "download", Collections.singletonList("Demo"),
-                        capabilities(true, false, true, true), operations).getCode());
-        assertEquals(PapiCommandBehavior.Code.TRANSFER_UNAVAILABLE, PapiCommandBehavior.execute("ecloud", "download",
-                Collections.singletonList("Demo"), capabilities(true, true, true, true), operations).getCode());
-        assertEquals("download:Demo:latest", PapiCommandBehavior.execute("ecloud", "download",
-                Collections.singletonList("Demo"), capabilities(true, true, true, true), operations,
-                new FakeTransfer()).getData());
-    }
-
-    @Test
-    void cloudListOwnsPageParsingAndRangeValidation() {
-        assertEquals("list:all:2:false", PapiCommandBehavior.execute("ecloud", "list",
-                Arrays.asList("all", "2"), capabilities(true, true, true, true), operations).getData());
+                        capabilities(true, true, true, true), ops, transfer(), null), PapiCommandBehavior.CloudStatus.class);
+        assertEquals(3, status.getExpansionCount());
+        assertEquals(1, status.getUpdateCount());
+        final PapiCommandBehavior.CloudInfo info = data(
+                PapiCommandBehavior.execute("ecloud", "info", Collections.singletonList("demo"),
+                        capabilities(true, true, true, true), ops, null, null), PapiCommandBehavior.CloudInfo.class);
+        assertEquals("2.0", info.getVersion().getVersion());
+        final PapiCommandBehavior.CloudPage page = data(
+                PapiCommandBehavior.execute("ecloud", "list", Arrays.asList("all", "1"),
+                        capabilities(true, true, true, true), ops, null, null), PapiCommandBehavior.CloudPage.class);
+        assertEquals(3, page.getExpansions().size());
+        assertEquals(1, page.getFirstIndex());
         assertEquals(PapiCommandBehavior.Code.INVALID_PAGE, PapiCommandBehavior.execute("ecloud", "list",
-                Arrays.asList("all", "nope"), capabilities(true, true, true, true), operations).getCode());
-        assertEquals(PapiCommandBehavior.Code.PAGE_OUT_OF_RANGE, PapiCommandBehavior.execute("ecloud", "list",
-                Arrays.asList("all", "4"), capabilities(true, true, true, true), operations).getCode());
-        assertTrue(PapiCommandBehavior.execute("ecloud", "list", Collections.<String>emptyList(),
-                capabilities(true, true, true, true), operations).getDetail().contains("ecloud list"));
+                Arrays.asList("all", "NaN"), capabilities(true, true, true, true), ops, null, null).getCode());
     }
 
     @Test
-    void completionUsesSharedFilteringAndCanBeDisabledByPlatform() {
-        assertEquals(Collections.singletonList("Alpha"), PapiCommandBehavior.complete("info", "info",
-                Collections.singletonList("a"), capabilities(true, true, true, true), operations));
-        assertTrue(PapiCommandBehavior.complete("parse", "parse", Collections.singletonList("a"),
-                new PapiCommandBehavior.Capabilities(CommandCatalog.Profile.HYTALE, false,
-                        true, true, true, true, permission -> true), operations).isEmpty());
-        assertTrue(PapiCommandBehavior.complete("ecloud", "download", Collections.<String>emptyList(),
-                capabilities(true, false, true, true), operations).isEmpty());
-        assertFalse(PapiCommandBehavior.complete("ecloud", "", Collections.<String>emptyList(),
-                capabilities(true, true, true, true), operations).isEmpty());
+    void updateSelectionIsCoreOwnedAndCfHasNoTransferPort() {
+        final PapiCommandBehavior.Outcome denied = PapiCommandBehavior.execute("ecloud", "update",
+                Collections.singletonList("all"), capabilities(true, false, true, true), ops, null, null);
+        assertEquals(PapiCommandBehavior.Code.TRANSFER_UNAVAILABLE, denied.getCode());
+        final PapiCommandBehavior.Outcome pending = PapiCommandBehavior.execute("ecloud", "update",
+                Collections.singletonList("all"), capabilities(true, true, true, true), ops, transfer(), null);
+        assertEquals(PapiCommandBehavior.Code.PENDING, pending.getCode());
+        @SuppressWarnings("unchecked") final List<PapiCommandBehavior.CloudExpansion> selected =
+                (List<PapiCommandBehavior.CloudExpansion>) pending.getData();
+        assertEquals(Collections.singletonList("Demo"), names(selected));
+        assertEquals(PapiCommandBehavior.Code.NO_UPDATES, PapiCommandBehavior.execute("ecloud", "update",
+                Collections.singletonList("other"), capabilities(true, true, true, true), ops, transfer(), null).getCode());
     }
 
     @Test
-    void commandPermissionUsesProfileSpecificCatalogAlternatives() {
-        final PapiCommandBehavior.Capabilities bukkit = new PapiCommandBehavior.Capabilities(
-                CommandCatalog.Profile.BUKKIT, true, true, true, true, true,
-                "placeholderapi.admin"::equals);
-        assertEquals(PapiCommandBehavior.Code.DENIED, PapiCommandBehavior.execute("parse", "parse",
-                Arrays.asList("Alex", "hi"), bukkit, operations).getCode());
+    void asyncDumpAndRegisterReturnNeutralCallbackOutcomes() {
+        final List<PapiCommandBehavior.Outcome> completed = new ArrayList<>();
+        assertEquals(PapiCommandBehavior.Code.PENDING, PapiCommandBehavior.execute("dump", "dump",
+                Collections.<String>emptyList(), capabilities(true, true, true, true), ops, null, completed::add).getCode());
+        assertEquals(PapiCommandBehavior.Code.ASYNC_SUCCESS, completed.get(0).getCode());
+        completed.clear();
+        assertEquals(PapiCommandBehavior.Code.PENDING, PapiCommandBehavior.execute("register", "register",
+                Collections.singletonList("beta.jar"), capabilities(true, true, true, true), ops, null, completed::add).getCode());
+        assertEquals(PapiCommandBehavior.Code.ASYNC_SUCCESS, completed.get(0).getCode());
+    }
 
+    @Test
+    void completionHandlesPermissionProfilesAndMessagePlaceholders() {
+        assertEquals(Arrays.asList("%beta_bar%", "%beta_baz%"), PapiCommandBehavior.complete("parse", "parse",
+                Arrays.asList("Alex", "%beta_b"), capabilities(true, true, true, true), ops));
+        assertTrue(PapiCommandBehavior.complete("parse", "parse", Arrays.asList("Alex", "%beta_bar%"),
+                capabilities(true, true, true, true), ops).isEmpty());
+        assertTrue(PapiCommandBehavior.complete("parse", "parse", Collections.singletonList("A"),
+                capabilities(true, true, true, true, false), ops).isEmpty());
         final PapiCommandBehavior.Capabilities hytale = new PapiCommandBehavior.Capabilities(
-                CommandCatalog.Profile.HYTALE, false, true, true, true, true,
-                "placeholderapi.admin"::equals);
-        assertTrue(PapiCommandBehavior.execute("parse", "parse", Arrays.asList("Alex", "hi"),
-                hytale, operations).succeeded());
+                CommandCatalog.Profile.HYTALE, false, false, true, true, true, permission -> true, null);
+        assertTrue(PapiCommandBehavior.complete("register", "register", Collections.<String>emptyList(), hytale, ops).isEmpty());
+        final PapiCommandBehavior.Capabilities denied = new PapiCommandBehavior.Capabilities(
+                CommandCatalog.Profile.BUKKIT, true, false, true, true, true, "placeholderapi.admin"::equals, null);
+        assertEquals(PapiCommandBehavior.Code.DENIED, PapiCommandBehavior.execute("ecloud", "unknown",
+                Collections.<String>emptyList(), denied, ops, null, null).getCode());
     }
 
-    @Test
-    void adaptersReceiveExplicitExecutionPolicies() {
-        final PapiCommandBehavior.Capabilities bukkit = capabilities(true, true, true, true);
-        PapiCommandBehavior.execute("parse", "parse", Arrays.asList("Alex", "hi"), bukkit, operations);
-        assertEquals(PapiCommandBehavior.ExecutionPolicy.CALLER_THREAD, bukkit.getParsePolicy());
-        PapiCommandBehavior.execute("register", "register", Collections.singletonList("x.jar"), bukkit, operations);
-        assertEquals(PapiCommandBehavior.ExecutionPolicy.ASYNC_THEN_MAIN_THREAD, bukkit.getRegisterPolicy());
-        assertTrue(bukkit.requiresReloadSafetyCheck());
-
-        final PapiCommandBehavior.Capabilities hytale = new PapiCommandBehavior.Capabilities(
-                CommandCatalog.Profile.HYTALE, false, true, true, true, true, permission -> true);
-        assertEquals(PapiCommandBehavior.ExecutionPolicy.SENDER_EXECUTOR, hytale.getParsePolicy());
-        assertFalse(hytale.requiresReloadSafetyCheck());
+    private PapiCommandBehavior.Outcome exec(final String command, final String alias, final String... args) {
+        return PapiCommandBehavior.execute(command, alias, Arrays.asList(args), capabilities(true, true, true, true), ops, transfer(), null);
     }
-
-    @Test
-    void bukkitReloadCanBeBlockedBySafetyPort() {
-        operations.reloadAllowed = false;
-        assertEquals(PapiCommandBehavior.Code.RELOAD_BLOCKED,
-                execute("reload", "reload").getCode());
-    }
-
-    private PapiCommandBehavior.Outcome execute(final String command, final String alias, final String... args) {
-        return PapiCommandBehavior.execute(command, alias, Arrays.asList(args), capabilities(true, true, true, true), operations);
-    }
-
     private static PapiCommandBehavior.Capabilities capabilities(final boolean player, final boolean transfer,
-                                                                 final boolean cloudData, final boolean cloudEnabled) {
-        return new PapiCommandBehavior.Capabilities(CommandCatalog.Profile.BUKKIT, true, transfer,
-                player, cloudEnabled, cloudData, permission -> true);
+                                                                  final boolean data, final boolean enabled) {
+        return capabilities(player, transfer, data, enabled, true);
+    }
+    private static PapiCommandBehavior.Capabilities capabilities(final boolean player, final boolean transfer,
+                                                                  final boolean data, final boolean enabled,
+                                                                  final boolean completion) {
+        return new PapiCommandBehavior.Capabilities(CommandCatalog.Profile.BUKKIT, completion, transfer,
+                player, enabled, data, permission -> true, Comparator.comparing(PapiCommandBehavior.CloudExpansion::getName));
+    }
+    private static PapiCommandBehavior.CloudTransfer transfer() {
+        return new PapiCommandBehavior.CloudTransfer() {
+            @Override public void download(final PapiCommandBehavior.CloudExpansion expansion,
+                                           final PapiCommandBehavior.CloudVersion version,
+                                           final PapiCommandBehavior.Callback<PapiCommandBehavior.TransferResult> callback) {
+                callback.complete(new PapiCommandBehavior.TransferResult("demo.jar"), null);
+            }
+            @Override public void update(final PapiCommandBehavior.CloudExpansion expansion,
+                                         final PapiCommandBehavior.CloudVersion version,
+                                         final PapiCommandBehavior.Callback<PapiCommandBehavior.TransferResult> callback) {
+                callback.complete(new PapiCommandBehavior.TransferResult("demo.jar"), null);
+            }
+        };
+    }
+    private static <T> T data(final PapiCommandBehavior.Outcome outcome, final Class<T> type) { return type.cast(outcome.getData()); }
+    private static List<String> names(final List<PapiCommandBehavior.CloudExpansion> expansions) {
+        final List<String> values = new ArrayList<>(); for (final PapiCommandBehavior.CloudExpansion expansion : expansions) values.add(expansion.getName()); return values;
+    }
+
+    private static final class FakePlayer implements PapiCommandBehavior.PlayerRef {
+        private final String name;
+        private FakePlayer(final String name) { this.name = name; }
+        @Override public String getName() { return name; }
+        @Override public boolean isOnline() { return true; }
     }
 
     private static final class FakeOperations implements PapiCommandBehavior.Operations {
-        final List<String> calls = new ArrayList<>();
-        boolean reloadAllowed = true;
-        private String call(final String value) { calls.add(value); return value; }
-        @Override public String localHelp() { return call("help"); }
-        @Override public String localInfo(final String id) { return call("info:" + id); }
-        @Override public String localList() { return call("list"); }
-        @Override public String localDump() { return call("dump"); }
-        @Override public String localParse(final PapiCommandBehavior.ParseMode mode, final List<String> targets,
-                                           final String message, final PapiCommandBehavior.ExecutionPolicy policy) {
-            return call(mode + ":" + targets + ":" + message);
+        private boolean reloadAllowed = true;
+        private final List<PapiCommandBehavior.Expansion> local = Arrays.asList(
+                new PapiCommandBehavior.Expansion("beta", "Beta", "B", "1", null, true, Collections.singletonList("%beta_bar%")),
+                new PapiCommandBehavior.Expansion("alpha", "Alpha", "A", "1", null, true, Collections.singletonList("bar")));
+        private final PapiCommandBehavior.CloudSnapshot cloud = cloud();
+        @Override public PapiCommandBehavior.PluginInfo pluginInfo() { return new PapiCommandBehavior.PluginInfo("3", "Mock", "1", "8"); }
+        @Override public List<PapiCommandBehavior.Expansion> localExpansions() { return local; }
+        @Override public List<String> expansionFiles() { return Arrays.asList("alpha.jar", "beta.jar"); }
+        @Override public boolean unregister(final String identifier) { return true; }
+        @Override public boolean reloadConfiguration(final boolean safetyCheck) { return !safetyCheck || reloadAllowed; }
+        @Override public PapiCommandBehavior.PlayerRef senderPlayer() { return new FakePlayer("Self"); }
+        @Override public PapiCommandBehavior.PlayerRef resolvePlayer(final String name) { return new FakePlayer(name); }
+        @Override public List<String> onlinePlayerNames() { return Arrays.asList("Alex", "Sam"); }
+        @Override public String parsePlaceholders(final PapiCommandBehavior.PlayerRef player, final String message,
+                                                  final PapiCommandBehavior.ExecutionPolicy policy) { return "parsed:" + message; }
+        @Override public String parseRelational(final PapiCommandBehavior.PlayerRef first, final PapiCommandBehavior.PlayerRef second,
+                                                final String message, final PapiCommandBehavior.ExecutionPolicy policy) { return "rel:" + message; }
+        @Override public void sendParsed(final PapiCommandBehavior.ParseMode mode, final String text) { }
+        @Override public void postDump(final String dump, final PapiCommandBehavior.Callback<String> callback) { callback.complete("paste-key", null); }
+        @Override public void registerFile(final String file, final PapiCommandBehavior.ExecutionPolicy policy,
+                                           final PapiCommandBehavior.Callback<PapiCommandBehavior.Expansion> callback) {
+            callback.complete(local.get(0), null);
         }
-        @Override public String localRegister(final String file, final PapiCommandBehavior.ExecutionPolicy policy) {
-            return call("register:" + file);
-        }
-        @Override public String localUnregister(final String id) { return call("unregister:" + id); }
-        @Override public boolean localReload(final boolean safetyCheck) {
-            call("reload"); return !safetyCheck || reloadAllowed;
-        }
-        @Override public String localVersion() { return call("version"); }
-        @Override public String cloudHelp() { return call("cloud-help"); }
-        @Override public String cloudClear() { return call("clear"); }
-        @Override public String cloudStatus() { return call("status"); }
-        @Override public String cloudRefresh() { return call("refresh"); }
-        @Override public String cloudInfo(final String name, final String version) {
-            return call("cloud-info:" + name + ":" + version);
-        }
-        @Override public String cloudList(final String target, final Integer page, final boolean full) {
-            return call("list:" + target + ":" + page + ":" + full);
-        }
-        @Override public String cloudPlaceholders(final String name) { return call("placeholders:" + name); }
-        @Override public List<String> values(final PapiCommandBehavior.CompletionSource source,
-                                             final List<String> arguments) {
-            if (source == PapiCommandBehavior.CompletionSource.CLOUD_PAGES) return Arrays.asList("1", "2", "3");
-            if (source == PapiCommandBehavior.CompletionSource.CLOUD_OPTIONS) return Arrays.asList("all", "installed");
-            return Arrays.asList("Alpha", "beta");
-        }
+        @Override public void clearCloudCache() { }
+        @Override public void refreshCloud() { }
+        @Override public PapiCommandBehavior.CloudSnapshot cloudSnapshot() { return cloud; }
+        @Override public void broadcast(final String text) { }
+        @Override public void dispatch(final String command) { }
     }
 
-    private static final class FakeTransfer implements PapiCommandBehavior.CloudTransfer {
-        @Override public String download(final String name, final String version) {
-            return "download:" + name + ":" + (version == null ? "latest" : version);
-        }
-        @Override public String update(final String target) { return "update:" + target; }
+    private static PapiCommandBehavior.CloudSnapshot cloud() {
+        final PapiCommandBehavior.CloudVersion one = new PapiCommandBehavior.CloudVersion("1.0", "old", "url1", true);
+        final PapiCommandBehavior.CloudVersion two = new PapiCommandBehavior.CloudVersion("2.0", "latest", "url2", true);
+        final PapiCommandBehavior.CloudExpansion demo = new PapiCommandBehavior.CloudExpansion("Demo", "Author",
+                "2.0", "now", true, true, Collections.singletonList("bar"), Arrays.asList(one, two));
+        final PapiCommandBehavior.CloudExpansion other = new PapiCommandBehavior.CloudExpansion("Other", "Author",
+                "1.0", "yesterday", false, false, Collections.singletonList("baz"), Collections.singletonList(one));
+        final PapiCommandBehavior.CloudExpansion beta = new PapiCommandBehavior.CloudExpansion("Beta", "B",
+                "1.0", "today", false, false, Collections.singletonList("%beta_baz%"), Collections.singletonList(one));
+        return new PapiCommandBehavior.CloudSnapshot(Arrays.asList(demo, other, beta), new HashSet<>(Arrays.asList("Author", "B")));
     }
 }
